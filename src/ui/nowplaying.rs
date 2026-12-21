@@ -42,7 +42,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // One sheet the size of the window, coming up from its bottom edge. The player bar
     // stays over it (on its own layer, above this one), so it slides up behind the bar,
     // and around a floating bar it shows the whole way.
-    let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
+    // Its background is the whole window's, under a phone's status bar too.
+    let window = ctx.viewport_rect();
+    let down = vec2(0.0, window.height() * (1.0 - t));
+    let (sheet, back) = (screen.translate(down), window.translate(down));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
@@ -57,7 +60,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         .interactable(t >= 1.0)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
-            ui.set_clip_rect(shown.intersect(ui.clip_rect()));
+            ui.set_clip_rect(back.intersect(window));
             // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
             // Once it's all the way up that's above the window.
             if !app.fullscreen && t < 1.0 {
@@ -89,7 +92,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
             let area = rect.shrink2(vec2(pad_x, pad_y));
             let behind = behind_panel(app, ui.ctx(), area, now);
-            backdrop(app, ui, sheet, shown, now, behind);
+            backdrop(app, ui, back, back.intersect(window), now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             body(app, &mut child, now);
             // A finger swiping down it closes it, as on the bar; not one dragging the

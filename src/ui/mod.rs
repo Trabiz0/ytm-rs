@@ -2929,8 +2929,11 @@ impl eframe::App for App {
             // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
-            shell::background(self, ui, screen, now);
+            shell::background(self, ui, ctx.viewport_rect(), now);
         }
+        // The background goes behind the status bar and the home indicator, the rest between.
+        #[cfg(target_os = "ios")]
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(screen));
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
         // The snapshots are consumed by page widgets. Keep their allocations while the
@@ -3234,6 +3237,10 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
+        #[cfg(target_os = "ios")]
+        {
+            raw.safe_area_insets = Some(egui::SafeAreaInsets(crate::ios::safe_area() / self.zoom));
+        }
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
             && raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))

@@ -47,6 +47,17 @@ fn on_main(f: impl FnOnce(MainThreadMarker) + Send + 'static) {
     DispatchQueue::main().exec_async(move || f(MainThreadMarker::new().expect("the main queue is on the main thread")));
 }
 
+/// How far in from each edge the status bar, the notch and the home indicator reach, in iOS
+/// points. egui-winit has its own, but asks before the window is up, and forgets the zoom.
+pub fn safe_area() -> egui::epaint::MarginF32 {
+    let Some(mtm) = MainThreadMarker::new() else { return Default::default() };
+    #[allow(deprecated)]
+    let windows = UIApplication::sharedApplication(mtm).windows();
+    let Some(window) = windows.firstObject() else { return Default::default() };
+    let i = window.safeAreaInsets();
+    egui::epaint::MarginF32 { left: i.left as f32, right: i.right as f32, top: i.top as f32, bottom: i.bottom as f32 }
+}
+
 /// The folder the Files app shows as the app's own.
 pub fn documents() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Documents")

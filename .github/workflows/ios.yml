@@ -59,12 +59,28 @@ jobs:
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" out/sim/Aeri.app
           mkdir -p shots
-          xcrun simctl launch --console-pty "$id" io.github.trabiz0.aeri > shots/app.log 2>&1 &
-          sleep 20; xcrun simctl io "$id" screenshot shots/20s.png
-          sleep 25; xcrun simctl io "$id" screenshot shots/45s.png
-          cat shots/app.log
+          app=io.github.trabiz0.aeri
+          shot() { xcrun simctl io "$id" screenshot "shots/$1.png"; }
+          alive() { xcrun simctl spawn "$id" launchctl list | grep "$app"; }
+          # Home, then a search typed into the box.
+          SIMCTL_CHILD_YTM_SCRIPT='24:c:300,112;26:t:daft punk' \
+            xcrun simctl launch --console-pty "$id" $app > shots/home.log 2>&1 &
+          sleep 22; shot 1-home
+          sleep 14; shot 2-search
+          alive
+          xcrun simctl terminate "$id" $app
+          # Songs started 40 s before the end of the first; it ends with the app in the background.
+          SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,fJ9rUzIMcZQ,kJQP7kiw5Fk SIMCTL_CHILD_YTM_SEEK=172 SIMCTL_CHILD_YTM_NOWPLAYING=1 \
+            xcrun simctl launch --console-pty "$id" $app > shots/play.log 2>&1 &
+          sleep 25; shot 3-playing
+          xcrun simctl launch "$id" com.apple.Preferences
+          sleep 5; shot 4-background
+          sleep 50; echo "=== back to the app $(date -u +%T)" >> shots/play.log
+          xcrun simctl launch "$id" $app
+          sleep 6; shot 5-back
+          cat shots/home.log shots/play.log
           # Still there, or it crashed.
-          xcrun simctl spawn "$id" launchctl list | grep io.github.trabiz0.aeri
+          alive
       - if: always()
         run: cp ~/Library/Logs/DiagnosticReports/*ytm-rs* shots/ 2>/dev/null || true
       - if: always()
