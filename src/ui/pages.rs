@@ -2435,6 +2435,12 @@ impl SettingsTab {
         ]
     }
 
+    /// Whether this device has what the category sets: a phone has no mini player window,
+    /// shortcuts, Discord or icon to swap.
+    pub(super) fn here(self) -> bool {
+        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Playback => tr!("settings-playback"),
@@ -2594,10 +2600,14 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     if e <= 0.001 {
-        // Opened again, a narrow window starts at the list of categories.
-        app.settings_page = false;
+        // Opened again, a narrow window starts at the list of categories. Once, as it's gone:
+        // what opens it at a category says so before the sheet is up.
+        if ctx.data_mut(|d| d.remove_temp::<()>(egui::Id::unique("settings-shown"))).is_some() {
+            app.settings_page = false;
+        }
         return;
     }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-shown"), ()));
     let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
@@ -2718,7 +2728,7 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if cfg!(target_os = "linux") && super::titlebar::Choice::load(dir).own_here() != super::titlebar::custom() && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none() {
         why.push(tr!("settings-title-bar-restart-desc"));
     }
-    if app.wgpu_renderer != (renderer::active() == Renderer::Wgpu) {
+    if !cfg!(target_os = "ios") && app.wgpu_renderer != (renderer::active() == Renderer::Wgpu) {
         why.push(tr!("settings-renderer-restart-desc"));
     }
     #[cfg(windows)]
@@ -2758,7 +2768,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
             if filtering() {
-                for tab in SettingsTab::ALL {
+                for tab in SettingsTab::ALL.into_iter().filter(|t| t.here()) {
                     FILTER.with_borrow_mut(|f| f.tab = tab.label());
                     settings_tab(app, ui, tab);
                 }
@@ -2894,7 +2904,7 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
             ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
-            for &tab in tabs {
+            for &tab in tabs.iter().filter(|t| t.here()) {
                 let selected = !chevrons && !filtering() && tab == app.settings_tab;
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
                     pick = Some(tab);
@@ -3601,6 +3611,9 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         let folder = crate::downloads::folder().display().to_string();
         setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
+            if cfg!(target_os = "ios") {
+                return;
+            }
             if pill(ui, tr!("settings-change"), None, false).clicked() {
                 crate::downloads::pick_folder(ui.ctx());
             }
@@ -4470,6 +4483,10 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        // The rest is a desktop window's.
+        if cfg!(target_os = "ios") {
+            return;
+        }
         divider(ui);
         // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {
@@ -4573,6 +4590,10 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                 });
             });
             divider(ui);
+        }
+        // Always Metal there, and no file picker for the settings file.
+        if cfg!(target_os = "ios") {
+            return;
         }
         let api = crate::renderer::api_name();
         let title = tr!("settings-draw-with", api = api);
@@ -4822,6 +4843,10 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Updates.
 fn settings_updates(app: &mut App, ui: &mut Ui) {
+    // A sideloaded app is updated by sideloading the next one.
+    if cfg!(target_os = "ios") {
+        return;
+    }
     let state = app.updater.as_ref().map(|u| u.state());
     let installed = super::updatable();
     let (mut check, mut restart, mut channel) = (false, false, None);

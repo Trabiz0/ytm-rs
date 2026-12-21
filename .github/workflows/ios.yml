@@ -44,7 +44,7 @@ jobs:
 
   simulator:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -76,13 +76,10 @@ jobs:
           sleep 14; shot 2-keyboard; stop
           run search SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112;9:t:daft punk;10:k:enter'
           sleep 18; shot 3-results; stop
-          # The account button's page, and Settings.
-          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'
-          sleep 20; shot 7-signin
-          stop
-          run settings SIMCTL_CHILD_YTM_SCRIPT='10:c:38,1041'
-          sleep 16; shot 9-settings
-          stop
+          # The account button's page, Google's own sign-in, and Settings' list.
+          run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'; sleep 14; shot 7-account; stop
+          run signin SIMCTL_CHILD_YTM_SIGN_IN=1; sleep 25; shot 8-signin; stop
+          run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,1041'; sleep 14; shot 9-settings; stop
           # A song found by name, in now playing; then the queue over the page.
           run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1
           sleep 16; shot 4-nowplaying; stop
@@ -95,6 +92,23 @@ jobs:
           sleep 55; echo "=== back to the app $(date -u +%T)" >> shots/play.log
           xcrun simctl launch "$id" $app
           sleep 6; shot 6-back
+          alive
+          xcrun simctl terminate "$id" $app
+          # On its side: the same app, allowed only that way up.
+          cp -R out/sim/Aeri.app out/sim/Side.app
+          plutil -replace UISupportedInterfaceOrientations -json '["UIInterfaceOrientationLandscapeRight"]' out/sim/Side.app/Info.plist
+          codesign -f -s - out/sim/Side.app
+          xcrun simctl install "$id" out/sim/Side.app
+          run side; sleep 12; shot 10-side; stop
+          run sidesong SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1; sleep 16; shot 11-sidesong; stop
+          # The smallest screen, with a home button.
+          xcrun simctl shutdown "$id"
+          id=$(xcrun simctl list devices available | sed -n 's/.*iPhone SE (3rd generation) (\([0-9A-F-]*\)).*/\1/p' | head -1)
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" out/sim/Aeri.app
+          run small SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky'; sleep 16; shot 12-small; stop
+          run smallsong SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1; sleep 16; shot 13-smallsong
           cat shots/*.log
           # Still there, or it crashed.
           alive

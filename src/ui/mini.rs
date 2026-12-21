@@ -901,6 +901,10 @@ impl Mini {
 
     /// Ask for the strip (true) or the full window; started by [`Mini::take_request`].
     pub fn request(&mut self, on: bool) {
+        // A phone's app has the one window, the whole screen.
+        if cfg!(target_os = "ios") {
+            return;
+        }
         self.wanted = Some(on);
     }
 

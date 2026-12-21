@@ -2520,11 +2520,16 @@ impl eframe::App for App {
         // The layout is a desktop window's: on a phone it's drawn smaller, to have the room.
         #[cfg(target_os = "ios")]
         {
-            let points = ctx.viewport_rect().width() * ctx.zoom_factor();
+            let points = ctx.viewport_rect().size().min_elem() * ctx.zoom_factor();
             let zoom = (points / 560.0).clamp(0.7, 1.0);
             if points > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
                 ctx.set_zoom_factor(zoom);
             }
+        }
+        // Dev hook: YTM_SIGN_IN=1 opens Google's sign-in window, once there's one to be over.
+        static SIGN_IN: std::sync::Once = std::sync::Once::new();
+        if ctx.cumulative_pass_nr() > 60 && dev_var("YTM_SIGN_IN").is_some() {
+            SIGN_IN.call_once(|| self.start_sign_in(ctx));
         }
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
@@ -3098,7 +3103,8 @@ impl eframe::App for App {
                 self.queue_float = Some(r);
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
-                    ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
+                    // A phone's covers most of the page, whose text would show between the songs.
+                    ui.painter().rect_filled(r, 0.0, theme::panel(if cfg!(target_os = "ios") { 1.0 } else { 0.94 }));
                     // Its top is still the window's top: the window moves by it, around the heading.
                     titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(14.0, 16.0))));
@@ -3345,6 +3351,18 @@ impl App {
                 storage.flush();
             }
             HIDDEN.store(self.window_hidden, std::sync::atomic::Ordering::Relaxed);
+            // iOS ignores a window's own close: a restart a setting asks for ends the app
+            // here, saved, for a tap on its icon to start again.
+            if self.exiting {
+                self.settle_now();
+                if let Some(storage) = frame.storage_mut() {
+                    eframe::App::save(self, storage);
+                    storage.flush();
+                    // It's written on a thread of its own.
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                std::process::exit(0);
+            }
         }
         if !self.window_hidden {
             return;
