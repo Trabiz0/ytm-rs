@@ -4217,6 +4217,12 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
             toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
         });
+        if cfg!(target_os = "ios") {
+            divider(ui);
+            setting_row(ui, tr!("settings-show-fps"), Some(tr!("settings-show-fps-desc")), |ui| {
+                toggle(ui, &mut app.show_fps, tr!("settings-show-fps"));
+            });
+        }
         if cfg!(target_os = "macos") {
             divider(ui);
             setting_row(ui, tr!("settings-rubber-band-scrolling"), Some(tr!("settings-rubber-band-scrolling-desc")), |ui| {
