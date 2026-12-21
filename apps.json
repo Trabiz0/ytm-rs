@@ -1,0 +1,55 @@
+{
+  "name": "Aeri for iOS",
+  "identifier": "io.github.trabiz0.aeri.source",
+  "subtitle": "Aeri, built for iPhone and iPad.",
+  "website": "https://github.com/Trabiz0/ytm-rs/tree/ios",
+  "iconURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios/assets/icon/icon-macos.png",
+  "tintColor": "#8B5CF6",
+  "apps": [
+    {
+      "name": "Aeri",
+      "bundleIdentifier": "io.github.trabiz0.aeri",
+      "developerName": "grapedjuice, iOS build by Trabiz0",
+      "subtitle": "A YouTube Music player.",
+      "localizedDescription": "Aeri, the desktop YouTube Music player, built for iPhone and iPad. Unofficial.",
+      "iconURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios/assets/icon/icon-macos.png",
+      "tintColor": "#8B5CF6",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "0.5.0.26",
+          "date": "2026-12-21T22:57:43Z",
+          "localizedDescription": "Sign-in page showing again: no 120 Hz under a sheet",
+          "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.26/Aeri.ipa",
+          "size": 19724106,
+          "sha256": "e37ab7b8552998aba815fc138a9be8300da7f4efab8706566f234865c562050e",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "0.5.0.20",
+          "date": "2026-12-21T20:57:46Z",
+          "localizedDescription": "Smoother scrolling at up to 120 Hz, and panels that reach the screen's edges",
+          "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.20/Aeri.ipa",
+          "size": 19723465,
+          "sha256": "b93073c25e1e6a94b2ed5cec5dd6067a574ddef9a03722fc31f411d597e9bc75",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "0.5.0.19",
+          "date": "2026-12-21T18:43:09Z",
+          "localizedDescription": "The latest build of Aeri for iOS.",
+          "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.19/Aeri.ipa",
+          "size": 19767311,
+          "sha256": "99664708b71559a871101d8a2de4b5253d82b95f5c5f961e37ee52d75777b819",
+          "minOSVersion": "16.0"
+        }
+      ],
+      "version": "0.5.0.26",
+      "versionDate": "2026-12-21T22:57:43Z",
+      "versionDescription": "Sign-in page showing again: no 120 Hz under a sheet",
+      "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.26/Aeri.ipa",
+      "size": 19724106
+    }
+  ],
+  "news": []
+}
