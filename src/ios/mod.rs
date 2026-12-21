@@ -10,8 +10,12 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, extern_class, msg_send};
-use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
-use objc2_foundation::{NSArray, NSDictionary, NSHTTPCookie, NSObject, NSString, NSURL, NSURLRequest};
+use objc2_avf_audio::{
+    AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionOptionKey,
+    AVAudioSessionInterruptionOptions, AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey, AVAudioSessionRouteChangeNotification,
+    AVAudioSessionRouteChangeReason, AVAudioSessionRouteChangeReasonKey,
+};
+use objc2_foundation::{NSArray, NSDictionary, NSHTTPCookie, NSNotification, NSNotificationCenter, NSNumber, NSObject, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIApplication, UIModalPresentationStyle, UIPasteboard, UIResponder, UIView, UIViewController};
 use objc2_web_kit::{WKWebViewConfiguration, WKWebsiteDataStore};
 
@@ -40,6 +44,81 @@ pub fn init_audio() {
         if let Err(e) = session.setActive_error(true) {
             log::warn!("audio session: couldn't activate: {e}");
         }
+    }
+}
+
+/// The number a notification has under `key`.
+fn number(n: &NSNotification, key: Option<&NSString>) -> Option<usize> {
+    Some(n.userInfo()?.objectForKey(key?)?.downcast::<NSNumber>().ok()?.unsignedIntegerValue())
+}
+
+/// Pauses for a call, an alarm or Siri, and plays on after it if iOS says to; pauses when
+/// the headphones go, rather than carry on out loud. For as long as the app runs.
+pub fn watch_audio(audio: crate::audio::AudioHandle) {
+    use crate::audio::AudioCmd;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let center = NSNotificationCenter::defaultCenter();
+    let was_playing = AtomicBool::new(false);
+    let a = audio.clone();
+    let interrupted = RcBlock::new(move |n: std::ptr::NonNull<NSNotification>| {
+        // SAFETY: the centre passes a live notification; the keys are the framework's constants.
+        let (n, kind, options) = unsafe { (n.as_ref(), AVAudioSessionInterruptionTypeKey, AVAudioSessionInterruptionOptionKey) };
+        if number(n, kind) == Some(AVAudioSessionInterruptionType::Began.0) {
+            was_playing.store(a.status.playing.load(Ordering::Relaxed), Ordering::Relaxed);
+            log::info!("audio: interrupted");
+            a.send(AudioCmd::Pause);
+            return;
+        }
+        let resume = AVAudioSessionInterruptionOptions(number(n, options).unwrap_or(0)).contains(AVAudioSessionInterruptionOptions::ShouldResume);
+        log::info!("audio: interruption over, to resume: {resume}");
+        // SAFETY: a plain call on the shared session.
+        if let Err(e) = unsafe { AVAudioSession::sharedInstance().setActive_error(true) } {
+            log::warn!("audio session: couldn't activate: {e}");
+        }
+        // iOS stopped the output, and it only starts again by itself where it's to resume.
+        a.send(AudioCmd::DeviceLost);
+        if was_playing.swap(false, Ordering::Relaxed) && resume {
+            a.send(AudioCmd::Resume);
+        }
+    });
+    let rerouted = RcBlock::new(move |n: std::ptr::NonNull<NSNotification>| {
+        // SAFETY: as above.
+        let (n, key) = unsafe { (n.as_ref(), AVAudioSessionRouteChangeReasonKey) };
+        if number(n, key) == Some(AVAudioSessionRouteChangeReason::OldDeviceUnavailable.0) && audio.status.playing.load(Ordering::Relaxed) {
+            log::info!("audio: headphones gone, pausing");
+            audio.send(AudioCmd::Pause);
+        }
+    });
+    // SAFETY: the names are the framework's constants, and the blocks only touch what's `Send`.
+    for (name, block) in unsafe { [(AVAudioSessionInterruptionNotification, &interrupted), (AVAudioSessionRouteChangeNotification, &rerouted)] } {
+        let Some(name) = name else { continue };
+        std::mem::forget(unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, block) });
+    }
+}
+
+/// Holding a finger on the text box being typed in pastes there: the box has none of the
+/// menus of iOS's own. Before the frame that's to get it.
+pub fn hold_to_paste(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use std::time::{Duration, Instant};
+    const HOLD: Duration = Duration::from_millis(600);
+    static PRESS: std::sync::Mutex<Option<(egui::Pos2, Instant)>> = std::sync::Mutex::new(None);
+    let mut press = PRESS.lock().unwrap();
+    for e in &raw.events {
+        match e {
+            egui::Event::PointerButton { pos, pressed: true, .. } => {
+                *press = Some((*pos, Instant::now()));
+                ctx.request_repaint_after(HOLD + Duration::from_millis(20));
+            }
+            egui::Event::PointerButton { pressed: false, .. } | egui::Event::PointerGone => *press = None,
+            egui::Event::PointerMoved(p) if press.is_some_and(|(at, _)| at.distance(*p) > 12.0) => *press = None,
+            _ => {}
+        }
+    }
+    let Some((pos, _)) = press.filter(|(_, since)| since.elapsed() >= HOLD) else { return };
+    *press = None;
+    let typing_there = ctx.egui_wants_keyboard_input() && ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|r| r.rect.contains(pos));
+    if typing_there && let Some(text) = unsafe { UIPasteboard::generalPasteboard().string() } {
+        raw.events.push(egui::Event::Paste(text.to_string()));
     }
 }
 

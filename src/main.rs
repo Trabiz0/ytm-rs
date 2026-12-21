@@ -312,6 +312,8 @@ fn main() -> eframe::Result {
 
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
+            #[cfg(target_os = "ios")]
+            ios::watch_audio(audio.clone());
 
             let data_dir = data_dir();
             let (resp_tx, resp_rx) = unbounded();

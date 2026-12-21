@@ -65,7 +65,7 @@ jobs:
           shot() { xcrun simctl io "$id" screenshot "shots/$1.png"; }
           alive() { xcrun simctl spawn "$id" launchctl list | grep "$app"; }
           # Home, then a search typed into the box.
-          SIMCTL_CHILD_YTM_SCRIPT='24:c:300,112;26:t:daft punk' \
+          SIMCTL_CHILD_YTM_SCRIPT='24:c:300,112;26:t:daft punk;27:k:enter' \
             xcrun simctl launch --console-pty "$id" $app > shots/home.log 2>&1 &
           sleep 22; shot 1-home
           sleep 14; shot 2-search

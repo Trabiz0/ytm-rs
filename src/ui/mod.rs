@@ -3240,6 +3240,7 @@ impl eframe::App for App {
         #[cfg(target_os = "ios")]
         {
             raw.safe_area_insets = Some(egui::SafeAreaInsets(crate::ios::safe_area() / self.zoom));
+            crate::ios::hold_to_paste(ctx, raw);
         }
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
