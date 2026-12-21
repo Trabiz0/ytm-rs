@@ -18,8 +18,10 @@ env:
 
 jobs:
   ipa:
-    runs-on: macos-15
-    timeout-minutes: 60
+    # The Intel ones are the easier to get, and it's only a build.
+    runs-on: macos-15-intel
+    # Slower too.
+    timeout-minutes: 120
     env:
       # Nearly the release profile's size and speed, in a fraction of its build time.
       CARGO_PROFILE_RELEASE_LTO: thin
@@ -43,7 +45,7 @@ jobs:
           path: out/Aeri.ipa
 
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     permissions:
       contents: write
@@ -56,7 +58,7 @@ jobs:
       - run: sh ios/build.sh sim
       - name: Run it
         run: |
-          id=$(xcrun simctl list devices available | sed -n 's/.*iPhone 16 (\([0-9A-F-]*\)).*/\1/p' | head -1)
+          id=$(xcrun simctl list devices available | sed -n 's/.*iPhone 1[67] (\([0-9A-F-]*\)).*/\1/p' | head -1)
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" out/sim/Aeri.app
@@ -103,7 +105,7 @@ jobs:
           run sidesong SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1; sleep 16; shot 11-sidesong; stop
           # The smallest screen, with a home button.
           xcrun simctl shutdown "$id"
-          id=$(xcrun simctl list devices available | sed -n 's/.*iPhone SE (3rd generation) (\([0-9A-F-]*\)).*/\1/p' | head -1)
+          id=$(xcrun simctl create Small "iPhone SE (3rd generation)")
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" out/sim/Aeri.app
