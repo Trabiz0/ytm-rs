@@ -19,6 +19,13 @@ for b in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/rquickjs-sys-*/src/binding
     cp "$b/aarch64-apple-darwin.rs" "$b/$target.rs"
 done
 
+# openh264's build script stops at a target it doesn't know, the simulator's.
+if [ "$platform" = iPhoneSimulator ]; then
+    for f in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/openh264-sys2-*/build.rs; do
+        sed -i.orig 's/"" => TargetEnv::NoEnv/"" | "sim" => TargetEnv::NoEnv/' "$f"
+    done
+fi
+
 cargo build --locked --profile "$profile" --target "$target"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
