@@ -45,8 +45,8 @@ jobs:
           path: out/Aeri.ipa
 
   simulator:
-    runs-on: macos-26
-    timeout-minutes: 90
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     permissions:
       contents: write
     steps:

@@ -6,6 +6,8 @@ set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = sim ]; then
     target=aarch64-apple-ios-sim platform=iPhoneSimulator profile=dev dir=debug app=out/sim/Aeri.app
+    # An Intel Mac's simulator runs Intel code.
+    [ "$(uname -m)" = x86_64 ] && target=x86_64-apple-ios
 else
     target=aarch64-apple-ios platform=iPhoneOS profile=release dir=release app=out/Payload/Aeri.app
 fi
