@@ -84,7 +84,7 @@ declare_class!(
 
         #[method(displayLinkTick:)]
         fn display_link_tick(&self, link: &AnyObject) {
-            if self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
+            if self.covered() || self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
                 let _: () = unsafe { msg_send![link, setPaused: true] };
             }
         }
@@ -433,6 +433,11 @@ impl WinitView {
     /// or less until something asks, and only a display link can. Nothing's held while the
     /// picture is still: it would cost battery.
     fn keep_rate(&self, now: Instant) {
+        // Under a sheet (the sign-in page) the app's own picture isn't what's seen, and a
+        // display link of ours there kept WebKit's from showing at all: a white sheet.
+        if self.covered() {
+            return;
+        }
         self.ivars().rate_until.set(Some(now + Duration::from_millis(500)));
         let mut link = self.ivars().display_link.borrow_mut();
         // SAFETY: main thread; the selectors and types are CADisplayLink's own. It keeps
@@ -454,6 +459,14 @@ impl WinitView {
             });
             let _: () = msg_send![&**link, setPaused: false];
         }
+    }
+
+    /// Whether something the app put up (a sheet) is over the view.
+    fn covered(&self) -> bool {
+        self.window()
+            .and_then(|w| w.rootViewController())
+            // SAFETY: a plain getter, on the main thread.
+            .is_some_and(|root| unsafe { root.presentedViewController() }.is_some())
     }
 
     fn window(&self) -> Option<Retained<WinitUIWindow>> {
