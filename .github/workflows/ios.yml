@@ -70,17 +70,24 @@ jobs:
             for _ in $(seq 90); do grep -q 'ytmapi\] music' "$log" && break; sleep 1; done
           }
           stop() { alive; xcrun simctl terminate "$id" $app; }
-          # Home, then a search typed into the box and entered.
-          run home SIMCTL_CHILD_YTM_SCRIPT='18:c:300,112;20:t:daft punk;24:k:enter'
-          sleep 12; shot 1-home
-          sleep 10; shot 2-typing
-          sleep 10; shot 3-results
+          # Home; the keyboard over it; a search typed and entered.
+          run home; sleep 12; shot 1-home; stop
+          run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112'
+          sleep 14; shot 2-keyboard; stop
+          run search SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112;9:t:daft punk;10:k:enter'
+          sleep 18; shot 3-results; stop
+          # The account button's page, and Settings.
+          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'
+          sleep 20; shot 7-signin
           stop
-          # A song found by name, its page and the bar under it, then the queue.
-          run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_SCRIPT='18:c:120,1130'
-          sleep 14; shot 4-bar
-          sleep 12; shot 5-nowplaying
+          run settings SIMCTL_CHILD_YTM_SCRIPT='10:c:38,1041'
+          sleep 16; shot 9-settings
           stop
+          # A song found by name, in now playing; then the queue over the page.
+          run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1
+          sleep 16; shot 4-nowplaying; stop
+          run queue SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1
+          sleep 16; shot 5-queue; stop
           # A song 40 s before its end; it ends with the app in the background, and the next starts.
           run play SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,dQw4w9WgXcQ,dQw4w9WgXcQ SIMCTL_CHILD_YTM_SEEK=172
           sleep 8
