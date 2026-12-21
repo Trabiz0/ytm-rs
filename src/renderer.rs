@@ -96,7 +96,15 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
     let device = setup.device_descriptor.clone();
-    setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..device(adapter) });
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let mut d = wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..device(adapter) };
+        // Never more than the GPU has, or no window opens: the iOS simulator has a little less
+        // than wgpu's defaults, which the UI is nowhere near.
+        if cfg!(target_os = "ios") {
+            d.required_limits = d.required_limits.or_worse_values_from(&adapter.limits());
+        }
+        d
+    });
     eframe::egui_wgpu::WgpuConfiguration {
         surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
