@@ -81,9 +81,11 @@ jobs:
           # Scrolling by finger, let go of mid-swipe: how many frames a second.
           run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SHOW_FPS=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:320,900;10.03:m:320,850;10.06:m:320,780;10.09:m:320,700;10.12:u:320,620;12:w:10;13:w:10;14:w:10'
           sleep 18; shot 14-scroll; stop
+          # An artist's page: its banner cut to the phone's width, not squeezed.
+          run artist SIMCTL_CHILD_YTM_PAGE=artist:UC_kRDKYrUlrbtrSiyu5Tflg; sleep 16; shot 15-artist; stop
           # The account button's page, Google's own sign-in, and Settings' list.
           run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'; sleep 14; shot 7-account; stop
-          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403;11:c:420,226'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; stop
+          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403;11:c:420,226'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; sleep 25; shot 8-signin-last; stop
           run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,1041'; sleep 14; shot 9-settings; stop
           # A song found by name, in now playing; then the queue over the page.
           run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1

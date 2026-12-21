@@ -1939,9 +1939,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
     if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         let img_ratio = if t.height > 0 { t.width as f32 / t.height as f32 } else { 16.0 / 9.0 };
-        // Cover-fit: crop the image's top band to the hero's aspect.
-        let vis_h = (img_ratio / (w / hero_h)).min(1.0);
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
+        // Cover-fit: a wide hero shows the image's top band; a narrow one (a phone's) its
+        // middle, the sides cut off. Either way it's never stretched.
+        let hero_ratio = w / hero_h;
+        let vis_h = (img_ratio / hero_ratio).min(1.0);
+        let vis_w = (hero_ratio / img_ratio).min(1.0);
+        let uv = Rect::from_min_max(pos2((1.0 - vis_w) / 2.0, 0.0), pos2((1.0 + vis_w) / 2.0, vis_h));
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
         widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
     } else {

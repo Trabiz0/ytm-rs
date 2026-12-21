@@ -84,7 +84,11 @@ declare_class!(
 
         #[method(displayLinkTick:)]
         fn display_link_tick(&self, link: &AnyObject) {
-            if self.covered() || self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
+            if self.covered() {
+                // Gone altogether, not paused: even a paused one left WebKit's page white.
+                let _: () = unsafe { msg_send![link, invalidate] };
+                self.ivars().display_link.replace(None);
+            } else if self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
                 let _: () = unsafe { msg_send![link, setPaused: true] };
             }
         }
@@ -436,6 +440,9 @@ impl WinitView {
         // Under a sheet (the sign-in page) the app's own picture isn't what's seen, and a
         // display link of ours there kept WebKit's from showing at all: a white sheet.
         if self.covered() {
+            if let Some(link) = self.ivars().display_link.take() {
+                let _: () = unsafe { msg_send![&link, invalidate] };
+            }
             return;
         }
         self.ivars().rate_until.set(Some(now + Duration::from_millis(500)));
