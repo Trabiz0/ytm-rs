@@ -1402,7 +1402,7 @@ impl App {
             ch,
             media,
             awake: crate::awake::Awake::spawn(),
-            discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
+            discord: (discord_enabled && !cfg!(target_os = "ios")).then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -3334,6 +3334,18 @@ impl App {
     /// frame that may have changed it: frames run hidden only when something happens.
     /// The file is written only when something in it changed.
     fn save_hidden(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // iOS may end the app without a word any time after it's left: saved at once then.
+        #[cfg(target_os = "ios")]
+        {
+            static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if self.window_hidden && !HIDDEN.swap(self.window_hidden, std::sync::atomic::Ordering::Relaxed)
+                && let Some(storage) = frame.storage_mut()
+            {
+                eframe::App::save(self, storage);
+                storage.flush();
+            }
+            HIDDEN.store(self.window_hidden, std::sync::atomic::Ordering::Relaxed);
+        }
         if !self.window_hidden {
             return;
         }

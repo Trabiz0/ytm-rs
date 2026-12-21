@@ -64,23 +64,31 @@ jobs:
           app=io.github.trabiz0.aeri
           shot() { xcrun simctl io "$id" screenshot "shots/$1.png"; }
           alive() { xcrun simctl spawn "$id" launchctl list | grep "$app"; }
-          # Home, then a search typed into the box.
-          SIMCTL_CHILD_YTM_SCRIPT='24:c:300,112;26:t:daft punk;27:k:enter' \
-            xcrun simctl launch --console-pty "$id" $app > shots/home.log 2>&1 &
-          sleep 22; shot 1-home
-          sleep 14; shot 2-search
-          alive
-          xcrun simctl terminate "$id" $app
-          # Songs started 40 s before the end of the first; it ends with the app in the background.
-          SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,fJ9rUzIMcZQ,kJQP7kiw5Fk SIMCTL_CHILD_YTM_SEEK=172 SIMCTL_CHILD_YTM_NOWPLAYING=1 \
-            xcrun simctl launch --console-pty "$id" $app > shots/play.log 2>&1 &
-          sleep 25; shot 3-playing
+          run() { # name, then the app's test variables; back once it has drawn (the first start is slow)
+            log="shots/$1.log"; shift
+            env "$@" xcrun simctl launch --console-pty "$id" $app > "$log" 2>&1 &
+            for _ in $(seq 90); do grep -q 'ytmapi\] music' "$log" && break; sleep 1; done
+          }
+          stop() { alive; xcrun simctl terminate "$id" $app; }
+          # Home, then a search typed into the box and entered.
+          run home SIMCTL_CHILD_YTM_SCRIPT='18:c:300,112;20:t:daft punk;24:k:enter'
+          sleep 12; shot 1-home
+          sleep 10; shot 2-typing
+          sleep 10; shot 3-results
+          stop
+          # A song found by name, its page and the bar under it, then the queue.
+          run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_SCRIPT='18:c:120,1130'
+          sleep 14; shot 4-bar
+          sleep 12; shot 5-nowplaying
+          stop
+          # A song 40 s before its end; it ends with the app in the background, and the next starts.
+          run play SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,dQw4w9WgXcQ,dQw4w9WgXcQ SIMCTL_CHILD_YTM_SEEK=172
+          sleep 8
           xcrun simctl launch "$id" com.apple.Preferences
-          sleep 5; shot 4-background
-          sleep 50; echo "=== back to the app $(date -u +%T)" >> shots/play.log
+          sleep 55; echo "=== back to the app $(date -u +%T)" >> shots/play.log
           xcrun simctl launch "$id" $app
-          sleep 6; shot 5-back
-          cat shots/home.log shots/play.log
+          sleep 6; shot 6-back
+          cat shots/*.log
           # Still there, or it crashed.
           alive
       - if: always()

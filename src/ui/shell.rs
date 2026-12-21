@@ -2351,7 +2351,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
     let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
-    let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
+    let title_w = |room: f32| (row.width() * if phone_bar(row.x_range()) { 0.5 } else { 0.3 } - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
     // album that follows the artists (see below), and with it when they leave room for some.
     let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
@@ -2846,6 +2846,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
         rx -= right_button_step;
     }
+    if phone_bar(row.x_range()) && !song_middle {
+        return;
+    }
     // Volume: a slider beside its icon, or in a narrow window the icon alone with the
     // slider in a small popup above it while the pointer is over either. A theme that
     // hides the volume hides only the slider in the bar: the icon and its popup stay.
@@ -2990,12 +2993,22 @@ fn transport_half(tight: bool, fold: usize, look: [f32; 2]) -> f32 {
     end.right()
 }
 
+/// Whether `row` is the bar of a phone held upright: it has volume keys, and too little
+/// room for the app's own volume beside the song's title.
+fn phone_bar(row: egui::Rangef) -> bool {
+    cfg!(target_os = "ios") && row.span() < 640.0
+}
+
 /// With the song on the left of a bar spanning `row`, the transport's middle, `half` its
 /// half width: the bar's, or off it so it never runs under the volume's icon (32, and a
 /// few points before it) and the buttons, `right` wide, right of it, nor, if it can help
 /// it, past the bar's left or under the song's title starting at `song_x` with some room
 /// and its buttons, `tail` wide, after it.
 fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, tail: f32) -> f32 {
+    // The volume's icon isn't there (see `phone_bar`), and the song has what's free.
+    if phone_bar(row) {
+        return row.max - right - 12.0 - half;
+    }
     let least = song_x.map_or(row.min, |x| x + 10.0 + tail + 32.0) + half;
     row.center().max(least).min(row.max - right - 36.0 - half)
 }
@@ -3038,7 +3051,7 @@ fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f3
         .find(|&fold| {
             let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold) + speed, time_w, fold, disliked, look);
             let left = mid - half;
-            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= 10.0)
+            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= if phone_bar(row) { MIN_TITLE_W } else { 10.0 })
         })
         .unwrap_or(6)
 }

@@ -1011,7 +1011,7 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    let column = (content.height() * 0.48).min(content.height() - 600.0);
+    let column = (content.height() * 0.48).min(content.height() - if cfg!(target_os = "ios") { 420.0 } else { 600.0 });
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.
@@ -1526,6 +1526,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
     let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
+    // On a phone a title longer than the cover is wide goes on to the edge of the screen.
+    let w = if cfg!(target_os = "ios") && stacked.is_some() && title_card.is_none() {
+        match np.title_align {
+            crate::preset::Align::Left => col.right() - art.left(),
+            crate::preset::Align::Center => col.width(),
+            crate::preset::Align::Right => art.right() - col.left(),
+        }
+    } else {
+        w
+    };
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
