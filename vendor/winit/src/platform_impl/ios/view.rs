@@ -1,9 +1,11 @@
 #![allow(clippy::unnecessary_cast)]
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2::encode::{Encode, Encoding};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_foundation::{CGFloat, CGPoint, CGRect, MainThreadMarker, NSObject, NSSet, NSString};
 use objc2_ui_kit::{
     UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
@@ -31,6 +33,25 @@ pub struct WinitViewState {
     rotation_last_delta: Cell<CGFloat>,
     pinch_last_delta: Cell<CGFloat>,
     pan_last_delta: Cell<CGPoint>,
+
+    // Aeri: see `keep_rate`.
+    display_link: RefCell<Option<Retained<NSObject>>>,
+    last_draw: Cell<Option<Instant>>,
+    rate_until: Cell<Option<Instant>>,
+}
+
+/// `CAFrameRateRange`.
+#[repr(C)]
+struct FrameRateRange {
+    minimum: f32,
+    maximum: f32,
+    preferred: f32,
+}
+
+// SAFETY: the C struct's layout: three floats.
+unsafe impl Encode for FrameRateRange {
+    const ENCODING: Encoding =
+        Encoding::Struct("CAFrameRateRange", &[f32::ENCODING, f32::ENCODING, f32::ENCODING]);
 }
 
 declare_class!(
@@ -49,17 +70,23 @@ declare_class!(
 
     unsafe impl WinitView {
         #[method(drawRect:)]
-        fn draw_rect(&self, rect: CGRect) {
-            let mtm = MainThreadMarker::new().unwrap();
-            let window = self.window().unwrap();
-            app_state::handle_nonuser_event(
-                mtm,
-                EventWrapper::StaticEvent(Event::WindowEvent {
-                    window_id: RootWindowId(window.id()),
-                    event: WindowEvent::RedrawRequested,
-                }),
-            );
-            let _: () = unsafe { msg_send![super(self), drawRect: rect] };
+        fn draw_rect(&self, _rect: CGRect) {
+            self.redraw();
+        }
+
+        // Aeri: asked for before `drawRect:`, which would first clear a picture of its own
+        // the size of the screen, never seen under the Metal layer. UIKit only asks for
+        // either of a view that has `drawRect:`.
+        #[method(displayLayer:)]
+        fn display_layer(&self, _layer: &AnyObject) {
+            self.redraw();
+        }
+
+        #[method(displayLinkTick:)]
+        fn display_link_tick(&self, link: &AnyObject) {
+            if self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
+                let _: () = unsafe { msg_send![link, setPaused: true] };
+            }
         }
 
         #[method(layoutSubviews)]
@@ -368,6 +395,10 @@ impl WinitView {
             rotation_last_delta: Cell::new(0.0),
             pinch_last_delta: Cell::new(0.0),
             pan_last_delta: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
+
+            display_link: RefCell::new(None),
+            last_draw: Cell::new(None),
+            rate_until: Cell::new(None),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
 
@@ -378,6 +409,51 @@ impl WinitView {
         }
 
         this
+    }
+
+    fn redraw(&self) {
+        let mtm = MainThreadMarker::new().unwrap();
+        let window = self.window().unwrap();
+        // Frames in a row are something moving: a scroll gliding on, an animation.
+        let now = Instant::now();
+        let last = self.ivars().last_draw.replace(Some(now));
+        if last.is_some_and(|last| now - last < Duration::from_millis(25)) {
+            self.keep_rate(now);
+        }
+        app_state::handle_nonuser_event(
+            mtm,
+            EventWrapper::StaticEvent(Event::WindowEvent {
+                window_id: RootWindowId(window.id()),
+                event: WindowEvent::RedrawRequested,
+            }),
+        );
+    }
+
+    /// Holds a 120 Hz screen at its full rate for the next half second. iOS runs it at 60
+    /// or less until something asks, and only a display link can. Nothing's held while the
+    /// picture is still: it would cost battery.
+    fn keep_rate(&self, now: Instant) {
+        self.ivars().rate_until.set(Some(now + Duration::from_millis(500)));
+        let mut link = self.ivars().display_link.borrow_mut();
+        // SAFETY: main thread; the selectors and types are CADisplayLink's own. It keeps
+        // the view alive, which lasts as long as the app does.
+        unsafe {
+            let link = link.get_or_insert_with(|| {
+                let link: Retained<NSObject> = msg_send_id![
+                    class!(CADisplayLink),
+                    displayLinkWithTarget: self,
+                    selector: sel!(displayLinkTick:)
+                ];
+                let range = FrameRateRange { minimum: 80.0, maximum: 120.0, preferred: 120.0 };
+                let _: () = msg_send![&link, setPreferredFrameRateRange: range];
+                let main: Retained<NSObject> = msg_send_id![class!(NSRunLoop), mainRunLoop];
+                // `NSRunLoopCommonModes`.
+                let modes = NSString::from_str("kCFRunLoopCommonModes");
+                let _: () = msg_send![&link, addToRunLoop: &*main, forMode: &*modes];
+                link
+            });
+            let _: () = msg_send![&**link, setPaused: false];
+        }
     }
 
     fn window(&self) -> Option<Retained<WinitUIWindow>> {
@@ -475,6 +551,7 @@ impl WinitView {
     }
 
     fn handle_touches(&self, touches: &NSSet<UITouch>) {
+        self.keep_rate(Instant::now());
         let window = self.window().unwrap();
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;

@@ -2999,10 +2999,16 @@ impl eframe::App for App {
                 }
                 f
             };
+            // On a phone its fill goes on to the screen's edges, around the home indicator.
+            let to_edges = cfg!(target_os = "ios") && !floating;
+            let whole_bar = egui::Rect::from_min_max(egui::pos2(ctx.viewport_rect().left(), screen.bottom() - self.bar_height()), ctx.viewport_rect().max);
+            if to_edges && over_np.is_none() {
+                ui.painter().add(frame.paint(whole_bar));
+            }
             egui::Panel::bottom("player").resizable(false)
                 .exact_size(self.bar_height())
                 // Over now playing its fill goes on the bar's own layer, with the rest of it.
-                .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
+                .frame(if (over_np.is_some() || to_edges) && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     if bar_light != light {
@@ -3017,7 +3023,11 @@ impl eframe::App for App {
                         Some(layer) => {
                             let r = ui.max_rect();
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
-                            bar.painter().add(frame.paint(r));
+                            if to_edges {
+                                bar.painter().with_clip_rect(whole_bar).add(frame.paint(whole_bar));
+                            } else {
+                                bar.painter().add(frame.paint(r));
+                            }
                             bar_layer_state(&ctx, layer, r);
                             shell::player_bar(self, &mut bar, now)
                         }
@@ -3055,9 +3065,13 @@ impl eframe::App for App {
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
             let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+            // On a phone it goes on up behind the status bar, as the player bar goes down.
+            let to_edges = cfg!(target_os = "ios") && matches!(app_style.sidebar, SidebarStyle::Glass | SidebarStyle::Solid);
+            let whole_side = to_edges.then(|| ui.painter().add(egui::Shape::Noop));
+            let panel_frame = if to_edges { egui::Frame::new().inner_margin(side_margin) } else { side_frame };
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
-                .frame(side_frame)
+                .frame(panel_frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
@@ -3070,6 +3084,14 @@ impl eframe::App for App {
                     }
                     shell::sidebar(self, ui)
                 });
+            if let Some(slot) = whole_side {
+                let (mut r, window) = (side.response.rect, ctx.viewport_rect());
+                r.min = window.min;
+                if r.bottom() > screen.bottom() - 1.0 {
+                    r.max.y = window.bottom();
+                }
+                ui.painter().set(slot, side_frame.paint(r));
+            }
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
             if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
@@ -3240,7 +3262,10 @@ impl eframe::App for App {
         self.zoom = ctx.zoom_factor();
         #[cfg(target_os = "ios")]
         {
-            raw.safe_area_insets = Some(egui::SafeAreaInsets(crate::ios::safe_area() / self.zoom));
+            let mut inset = crate::ios::safe_area();
+            // The home indicator's own strip is thinner than what iOS keeps clear for it.
+            inset.bottom *= 0.65;
+            raw.safe_area_insets = Some(egui::SafeAreaInsets(inset / self.zoom));
             crate::ios::hold_to_paste(ctx, raw);
         }
         dev::dev_script(ctx, raw);
@@ -3598,6 +3623,10 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
     struct State {
         last: Option<std::time::Instant>,
         geometry: Option<(Option<egui::Rect>, Option<egui::Rect>)>,
+    }
+    // A phone has no pointer to wake frames, and its scrolling glides on after the finger's gone.
+    if cfg!(target_os = "ios") {
+        return;
     }
     static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State { last: None, geometry: None });
     let mut state = STATE.lock().unwrap();

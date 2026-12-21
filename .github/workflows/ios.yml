@@ -78,6 +78,9 @@ jobs:
           sleep 14; shot 2-keyboard; stop
           run search SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112;9:t:daft punk;10:k:enter'
           sleep 18; shot 3-results; stop
+          # Scrolling by finger, let go of mid-swipe: how many frames a second.
+          run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:320,900;10.03:m:320,850;10.06:m:320,780;10.09:m:320,700;10.12:u:320,620;12:w:10;13:w:10;14:w:10'
+          sleep 18; shot 14-scroll; stop
           # The account button's page, Google's own sign-in, and Settings' list.
           run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'; sleep 14; shot 7-account; stop
           run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403;11:c:420,226'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; stop
@@ -150,7 +153,10 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1).$BUILD_NUMBER
           tag=ios-$version
           mkdir source
-          python3 ios/source.py Aeri.ipa "$GITHUB_REPOSITORY" "$tag" > source/apps.json
+          # What changed: the last commit's message.
+          export NOTES=$(git log -1 --format=%B)
+          git fetch -q --depth 1 origin ios-source && git show FETCH_HEAD:apps.json > old.json
+          python3 ios/source.py Aeri.ipa "$GITHUB_REPOSITORY" "$tag" old.json > source/apps.json
           cat source/apps.json
           gh release create "$tag" Aeri.ipa --target "$GITHUB_SHA" --title "Aeri for iOS $version" \
             --notes "Unsigned, for SideStore, AltStore, LiveContainer or Sideloadly. Source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/apps.json"
