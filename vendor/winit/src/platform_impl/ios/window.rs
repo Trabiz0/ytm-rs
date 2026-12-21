@@ -131,8 +131,12 @@ impl Inner {
     }
 
     pub fn is_visible(&self) -> Option<bool> {
-        warn!("`Window::is_visible` is ignored on iOS");
-        None
+        // ytm-rs: hidden while the app is in the background, so eframe ticks the app's logic
+        // (the next song) at a slow pace there and draws nothing.
+        let mtm = MainThreadMarker::new()?;
+        let state =
+            unsafe { objc2_ui_kit::UIApplication::sharedApplication(mtm).applicationState() };
+        (state == objc2_ui_kit::UIApplicationState::Background).then_some(false)
     }
 
     pub fn request_redraw(&self) {

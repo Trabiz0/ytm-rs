@@ -60,7 +60,14 @@ fn command(target: &OsStr, original: Option<&Original>) -> Command {
 }
 
 /// Open a link or a path with the desktop's opener.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "ios")]
+pub fn url(target: impl AsRef<OsStr>) -> std::io::Result<()> {
+    crate::ios::open(&target.as_ref().to_string_lossy());
+    Ok(())
+}
+
+/// Open a link or a path with the desktop's opener.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 pub fn url(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     use std::process::Stdio;
     let original = Original::from_env(|k| std::env::var_os(k));
@@ -84,6 +91,12 @@ impl Drop for DrainLinks {
             let mut links = Vec::new();
             self.0.output_mut(|o| {
                 o.commands.retain(|c| match c {
+                    // egui has no clipboard of the system's on iOS.
+                    #[cfg(target_os = "ios")]
+                    egui::OutputCommand::CopyText(text) => {
+                        crate::ios::copy(text.clone());
+                        true
+                    }
                     egui::OutputCommand::OpenUrl(u) => {
                         links.push(u.url.clone());
                         false

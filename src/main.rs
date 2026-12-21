@@ -34,6 +34,8 @@ mod hotkeys;
 mod images;
 mod jam;
 mod innertube;
+#[cfg(target_os = "ios")]
+mod ios;
 mod jsc;
 mod heatmap;
 mod history;
@@ -42,6 +44,7 @@ mod lastfm;
 mod scrobble_store;
 #[cfg(test)]
 mod scrobble_tests;
+#[cfg_attr(target_os = "ios", path = "ios/login.rs")]
 mod login;
 mod link;
 mod listenbrainz;
@@ -75,6 +78,7 @@ mod transfer;
 mod translate;
 mod tray;
 mod trim;
+#[cfg_attr(target_os = "ios", path = "ios/turnstile.rs")]
 mod turnstile;
 mod ui;
 mod update;
@@ -84,6 +88,20 @@ mod ytdlp;
 mod ytm;
 mod vault;
 mod ytmapi;
+
+/// OpenGL, by one name everywhere: eframe has none on iOS.
+mod opengl {
+    #[cfg(not(target_os = "ios"))]
+    pub use eframe::{egui_glow, glow};
+    #[cfg(target_os = "ios")]
+    pub use {::egui_glow, ::glow};
+}
+
+// iOS: `rfd::FileDialog` is ours (src/ios).
+#[cfg(target_os = "ios")]
+extern crate self as rfd;
+#[cfg(target_os = "ios")]
+use ios::FileDialog;
 
 use std::sync::{Arc, OnceLock};
 
@@ -120,7 +138,9 @@ fn main() -> eframe::Result {
     // A relaunch: let the copy that started this one finish exiting.
     update::wait_for_predecessor();
     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
+    #[cfg(not(target_os = "ios"))]
     let mut args = std::env::args_os().skip(1);
+    #[cfg(not(target_os = "ios"))]
     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
         if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == turnstile::FLAG {
             // The parent hands its proxy setting down through the environment.
@@ -153,6 +173,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
+    #[cfg(target_os = "ios")]
+    ios::init_audio();
     settle_window_system();
     trim_heap_periodically();
     update::clean_portable();
@@ -201,7 +223,10 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         renderer: match renderer {
+            #[cfg(not(target_os = "ios"))]
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
+            #[cfg(target_os = "ios")]
+            renderer::Renderer::OpenGl => eframe::Renderer::Wgpu,
             renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
         },
         persist_window: !background,
@@ -214,7 +239,8 @@ fn main() -> eframe::Result {
         stencil_buffer: 0,
         // Dev hooks: YTM_FPS paces frames itself (see `ui::pace`), so vsync is off;
         // YTM_NO_VSYNC turns it off as a driver forcing it off would.
-        glow_options: eframe::egui_glow::GlowConfiguration {
+        #[cfg(not(target_os = "ios"))]
+        glow_options: opengl::egui_glow::GlowConfiguration {
             vsync: std::env::var_os("YTM_FPS").is_none() && std::env::var_os("YTM_NO_VSYNC").is_none(),
             ..Default::default()
         },
@@ -297,11 +323,15 @@ fn main() -> eframe::Result {
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
             // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
             // has to tell one Intel chip's driver from another's.
-            let gl_vendor = cc.gl.as_ref().map(|gl| {
-                use eframe::glow::HasContext;
+            #[cfg(not(target_os = "ios"))]
+            let gl = cc.gl.as_ref();
+            #[cfg(target_os = "ios")]
+            let gl: Option<&Arc<opengl::glow::Context>> = None;
+            let gl_vendor = gl.map(|gl| {
+                use opengl::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
                 let (vendor, renderer, version) =
-                    unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
+                    unsafe { (gl.get_parameter_string(opengl::glow::VENDOR), gl.get_parameter_string(opengl::glow::RENDERER), gl.get_parameter_string(opengl::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
                 format!("{renderer} ({vendor})")
             });
@@ -339,10 +369,10 @@ fn main() -> eframe::Result {
             // The animated background needs the GPU context; without it the UI falls back
             // to a flat gradient.
             let shader = std::env::var_os("YTM_NO_SHADER").is_none();
-            if let Some(gl) = &cc.gl {
+            if let Some(gl) = gl {
                 shader::install_glass(gl);
             }
-            let bg = match (&cc.gl, &cc.wgpu_render_state) {
+            let bg = match (gl, &cc.wgpu_render_state) {
                 (Some(gl), _) if shader => shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok(),
                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
                 _ => None,
@@ -386,7 +416,7 @@ fn main() -> eframe::Result {
             }
             renderer::Renderer::OpenGl if !started.get()
                 && renderer::retry().is_none()
-                && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
+                && opengl_failed(error)
                 && renderer::available() =>
             {
                 log::warn!("renderer: OpenGL failed to start ({error}); trying {}", renderer::api_name());
@@ -404,6 +434,16 @@ fn main() -> eframe::Result {
         }
     }
     run
+}
+
+#[cfg(not(target_os = "ios"))]
+fn opengl_failed(error: &eframe::Error) -> bool {
+    matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
+}
+
+#[cfg(target_os = "ios")]
+fn opengl_failed(_: &eframe::Error) -> bool {
+    false
 }
 
 fn should_show_startup_dialog(background: bool, display: bool) -> bool {
@@ -437,6 +477,9 @@ fn show_startup_error(error: &str, background: bool) {
     // `run_native` may fail before its creation callback initializes localization.
     i18n::init(None);
     let log = log_file_path().filter(|path| path.exists());
+    #[cfg(target_os = "ios")]
+    log::error!("{}", startup_error_description(error, log.as_deref()));
+    #[cfg(not(target_os = "ios"))]
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(tr!("window-startup-error-title"))

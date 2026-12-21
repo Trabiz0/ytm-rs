@@ -1625,7 +1625,7 @@ impl App {
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
-            sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            sidebar_collapsed: get("sidebar_collapsed").map_or(cfg!(target_os = "ios"), |v| v == "1"),
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -2517,6 +2517,15 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        // The layout is a desktop window's: on a phone it's drawn smaller, to have the room.
+        #[cfg(target_os = "ios")]
+        {
+            let points = ctx.viewport_rect().width() * ctx.zoom_factor();
+            let zoom = (points / 560.0).clamp(0.7, 1.0);
+            if points > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
+                ctx.set_zoom_factor(zoom);
+            }
+        }
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
@@ -2819,6 +2828,7 @@ impl eframe::App for App {
         if self.window_hidden {
             if self.trim == Trim::Paint {
                 // This frame is painted for it: the textures go now, not when the window's back.
+                #[cfg(not(target_os = "ios"))]
                 if let Some(gl) = frame.gl() {
                     crate::shader::shrink_glass(gl);
                 }
@@ -3283,7 +3293,9 @@ impl eframe::App for App {
         self.last_saved = std::time::Instant::now();
     }
 
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, #[cfg(not(target_os = "ios"))] gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "ios")]
+        let gl: Option<&crate::opengl::glow::Context> = None;
         self.settle_now();
         self.listening.quit();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {

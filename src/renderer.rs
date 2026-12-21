@@ -55,6 +55,10 @@ pub fn init(data_dir: &Path) -> Renderer {
 }
 
 fn pick(retry: Option<Renderer>, data_dir: &Path) -> Renderer {
+    // Metal, whatever was picked: there's no OpenGL.
+    if cfg!(target_os = "ios") {
+        return Renderer::Wgpu;
+    }
     retry.unwrap_or_else(|| load(data_dir))
 }
 
@@ -76,11 +80,11 @@ pub fn save(data_dir: &Path, r: Renderer) -> std::io::Result<()> {
 
 /// The API wgpu draws through here.
 pub fn api_name() -> &'static str {
-    if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
+    if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" }
 }
 
 pub fn backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
+    if cfg!(target_vendor = "apple") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
 }
 
 /// eframe's wgpu settings: only [`backends`], so "Vulkan" never quietly means DX12 or GL.

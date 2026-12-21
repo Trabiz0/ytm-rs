@@ -1,0 +1,71 @@
+# The iOS app: an unsigned .ipa to sideload, and a run in the simulator with a screenshot.
+name: iOS
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # Nearly the release profile's size and speed, in a fraction of its build time.
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh ios/build.sh
+      - name: Check the bundle
+        run: |
+          file out/Payload/Aeri.app/ytm-rs
+          vtool -show-build out/Payload/Aeri.app/ytm-rs
+          plutil -p out/Payload/Aeri.app/Info.plist
+          unzip -l out/Aeri.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aeri-ipa
+          path: out/Aeri.ipa
+
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh ios/build.sh sim
+      - name: Run it
+        run: |
+          id=$(xcrun simctl list devices available | sed -n 's/.*iPhone 16 (\([0-9A-F-]*\)).*/\1/p' | head -1)
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" out/sim/Aeri.app
+          mkdir -p shots
+          xcrun simctl launch --console-pty "$id" io.github.trabiz0.aeri > shots/app.log 2>&1 &
+          sleep 20; xcrun simctl io "$id" screenshot shots/20s.png
+          sleep 25; xcrun simctl io "$id" screenshot shots/45s.png
+          cat shots/app.log
+          # Still there, or it crashed.
+          xcrun simctl spawn "$id" launchctl list | grep io.github.trabiz0.aeri
+      - if: always()
+        run: cp ~/Library/Logs/DiagnosticReports/*ytm-rs* shots/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator
+          path: shots

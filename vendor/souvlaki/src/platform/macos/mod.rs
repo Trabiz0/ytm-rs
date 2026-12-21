@@ -1,9 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 #![allow(non_upper_case_globals)]
 
-#[cfg(target_os = "ios")]
-use std::fs;
-
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -142,6 +139,10 @@ unsafe fn set_playback_metadata(metadata: MediaMetadata) {
 
 unsafe fn load_and_set_playback_artwork(url: String, for_counter: usize) {
     let (image, size) = load_image_from_url(&url);
+    // ytm-rs: no artwork rather than one of a nil image, which throws.
+    if image == nil {
+        return;
+    }
     let artwork = mp_artwork(image, size);
     if GLOBAL_METADATA_COUNTER.load(Ordering::SeqCst) == for_counter {
         set_playback_artwork(artwork);
@@ -298,13 +299,16 @@ unsafe fn ns_url(value: &str) -> id {
 
 #[cfg(target_os = "ios")]
 unsafe fn load_image_from_url(url: &str) -> (id, CGSize) {
-    let image_data = fs::read(&url).unwrap();
-    let base64_data = base64::encode(image_data);
-    let base64_ns_string = ns_string(&base64_data);
-
-    let ns_data: id = msg_send!(class!(NSData), alloc);
-    let ns_data: id = msg_send!(ns_data, initWithBase64EncodedString: base64_ns_string
-                                          options: 0);
+    // ytm-rs: upstream read a file here and panicked on anything else (a web address).
+    let url: id = if url.starts_with('/') {
+        msg_send!(class!(NSURL), fileURLWithPath: ns_string(url))
+    } else {
+        ns_url(url)
+    };
+    if url == nil {
+        return (nil, CGSize::new(0.0, 0.0));
+    }
+    let ns_data: id = msg_send!(class!(NSData), dataWithContentsOfURL: url);
     if ns_data == nil {
         return (nil, CGSize::new(0.0, 0.0));
     }

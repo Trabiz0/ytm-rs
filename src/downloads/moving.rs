@@ -511,10 +511,10 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     let path = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::from);
     let (a, b) = (path(from)?, path(to)?);
     // SAFETY: both end in a zero and live past the call.
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let done = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0;
     // SAFETY: as above.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let done = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0;
     if done {
         return Ok(());

@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use eframe::glow::{self, HasContext};
+use crate::opengl::glow::{self, HasContext};
 
 use crate::art::{Art, SIZE};
 
@@ -448,7 +448,7 @@ impl Background {
     }
 
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
-        let version = eframe::egui_glow::ShaderVersion::get(gl);
+        let version = crate::opengl::egui_glow::ShaderVersion::get(gl);
         let header = format!(
             "{}\n#define NEW_SHADER_INTERFACE {}\n#define GRID {GRID}\n{}\n",
             version.version_declaration(),
@@ -553,7 +553,7 @@ impl Background {
             return;
         }
         let (gl_state, pending, live) = (self.gl.clone(), self.pending.clone(), self.live.clone());
-        let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+        let cb = crate::opengl::egui_glow::CallbackFn::new(move |info, painter| {
             let gl = painter.gl();
             let mut guard = gl_state.lock().unwrap();
             let Some(s) = guard.as_mut() else { return };
@@ -926,7 +926,7 @@ pub fn shrink_glass(gl: &glow::Context) {
 }
 
 fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
-    let version = eframe::egui_glow::ShaderVersion::get(gl);
+    let version = crate::opengl::egui_glow::ShaderVersion::get(gl);
     anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
     let header = format!("{}\n#define IN in\n#define OUT out\n", version.version_declaration());
     unsafe {
@@ -993,7 +993,7 @@ fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32, 
     if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
         return;
     }
-    let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+    let cb = crate::opengl::egui_glow::CallbackFn::new(move |info, painter| {
         let gl = painter.gl();
         let Some(lock) = GLASS.get() else { return };
         let mut guard = lock.lock().unwrap();

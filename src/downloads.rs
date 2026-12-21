@@ -151,6 +151,10 @@ fn music_folder_or(other: Option<std::ffi::OsString>) -> PathBuf {
     if let Some(dir) = other.filter(|d| !d.is_empty()) {
         return dir.into();
     }
+    // The one folder the Files app shows.
+    #[cfg(target_os = "ios")]
+    return crate::ios::documents();
+    #[cfg(not(target_os = "ios"))]
     directories::UserDirs::new()
         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
         .unwrap_or_else(|| PathBuf::from("."))
@@ -254,6 +258,20 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
         }
     };
     let music = music_folder();
+    // iOS may give the app's folder another path when the app is updated (or signed again),
+    // files and all: what was recorded under the old one is under this one now.
+    #[cfg(target_os = "ios")]
+    let (index, folder) = {
+        let mut index = index;
+        for e in index.values_mut() {
+            if let Some((_, rest)) = e.path.to_str().and_then(|p| p.split_once("/Documents/")) {
+                e.path = music.join(rest);
+            }
+        }
+        // And there's no other folder to pick.
+        let _ = folder;
+        (index, "")
+    };
     let journal = moving::Journal::read(data_dir, &music);
     // The folder has its new name once a move is over, whether or not the settings were saved since.
     let default_name = if let Some(j) = journal.as_ref().filter(|j| j.over()) {
