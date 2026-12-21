@@ -2568,7 +2568,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     ui.interact(r, ui.scope_id().with(("artist-tip", i)), Sense::hover()).on_hover_text(&full_artists);
                 }
                 ax = r.right();
-                if ax > x + w {
+                if elided || ax > x + w {
                     break;
                 }
             }
