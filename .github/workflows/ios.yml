@@ -130,3 +130,32 @@ jobs:
           git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Simulator run of ${{ github.sha }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ios-test-results
+
+  # A tested build becomes a release, and the source SideStore and LiveContainer read
+  # (apps.json, alone on the branch ios-source) points to it.
+  publish:
+    needs: [ipa, simulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Aeri-ipa
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1).$BUILD_NUMBER
+          tag=ios-$version
+          mkdir source
+          python3 ios/source.py Aeri.ipa "$GITHUB_REPOSITORY" "$tag" > source/apps.json
+          cat source/apps.json
+          gh release create "$tag" Aeri.ipa --target "$GITHUB_SHA" --title "Aeri for iOS $version" \
+            --notes "Unsigned, for SideStore, AltStore, LiveContainer or Sideloadly. Source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/apps.json"
+          cd source
+          git init -q -b ios-source
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Aeri for iOS $version"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" ios-source

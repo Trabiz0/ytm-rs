@@ -31,6 +31,8 @@ fi
 cargo build --locked --profile "$profile" --target "$target"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Each build is its own version: SideStore offers an update when it changes.
+version=$version.${BUILD_NUMBER:-1}
 rm -rf "$app"
 mkdir -p "$app"
 cp "target/$target/$dir/ytm-rs" "$app/ytm-rs"
