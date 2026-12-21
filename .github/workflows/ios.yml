@@ -154,16 +154,28 @@ jobs:
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1).$BUILD_NUMBER
           tag=ios-$version
-          mkdir source
           # What changed: the last commit's message.
           export NOTES=$(git log -1 --format=%B)
-          git fetch -q --depth 1 origin ios-source && git show FETCH_HEAD:apps.json > old.json
-          python3 ios/source.py Aeri.ipa "$GITHUB_REPOSITORY" "$tag" old.json > source/apps.json
+          mkdir source
+          git fetch -q --depth 1 origin ios-source
+          git show FETCH_HEAD:apps.json > old.json
+          # The app files sit beside apps.json, the last few kept: a build may always write
+          # this branch, while making a release was sometimes refused it (HTTP 403).
+          cp Aeri.ipa "source/Aeri-$version.ipa"
+          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/Aeri-$version.ipa"
+          python3 ios/source.py Aeri.ipa "$GITHUB_REPOSITORY" "$tag" old.json "$url" > source/apps.json
+          for f in $(git ls-tree --name-only FETCH_HEAD | grep '^Aeri-.*\.ipa$'); do
+            if grep -q "ios-source/$f" source/apps.json; then git show "FETCH_HEAD:$f" > "source/$f"; fi
+          done
           cat source/apps.json
-          gh release create "$tag" Aeri.ipa --target "$GITHUB_SHA" --title "Aeri for iOS $version" \
-            --notes "Unsigned, for SideStore, AltStore, LiveContainer or Sideloadly. Source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/apps.json"
+          ls -la source
           cd source
           git init -q -b ios-source
           git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Aeri for iOS $version"
           git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" ios-source
+          cd ..
+          # A release too, where GitHub allows it.
+          gh release create "$tag" Aeri.ipa --target "$GITHUB_SHA" --title "Aeri for iOS $version" \
+            --notes "Unsigned, for SideStore, AltStore, LiveContainer or Sideloadly. Source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/apps.json" \
+            || echo "::warning::no release: GitHub refused it"
