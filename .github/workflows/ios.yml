@@ -69,18 +69,18 @@ jobs:
           run() { # name, then the app's test variables; back once it has drawn (the first start is slow)
             log="shots/$1.log"; shift
             env "$@" xcrun simctl launch --console-pty "$id" $app > "$log" 2>&1 &
-            for _ in $(seq 90); do grep -q 'ytmapi\] music' "$log" && break; sleep 1; done
+            for _ in $(seq 90); do grep -q 'ytm_rs\] wgpu:' "$log" && break; sleep 1; done
           }
           stop() { alive; xcrun simctl terminate "$id" $app; }
           # Home; the keyboard over it; a search typed and entered.
-          run home; sleep 12; shot 1-home; stop
+          run home; sleep 20; shot 1-home; stop
           run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112'
           sleep 14; shot 2-keyboard; stop
           run search SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112;9:t:daft punk;10:k:enter'
           sleep 18; shot 3-results; stop
           # The account button's page, Google's own sign-in, and Settings' list.
           run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'; sleep 14; shot 7-account; stop
-          run signin SIMCTL_CHILD_YTM_SIGN_IN=1; sleep 25; shot 8-signin; stop
+          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403;11:c:420,226'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; stop
           run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,1041'; sleep 14; shot 9-settings; stop
           # A song found by name, in now playing; then the queue over the page.
           run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1

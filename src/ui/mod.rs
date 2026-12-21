@@ -2526,11 +2526,6 @@ impl eframe::App for App {
                 ctx.set_zoom_factor(zoom);
             }
         }
-        // Dev hook: YTM_SIGN_IN=1 opens Google's sign-in window, once there's one to be over.
-        static SIGN_IN: std::sync::Once = std::sync::Once::new();
-        if ctx.cumulative_pass_nr() > 60 && dev_var("YTM_SIGN_IN").is_some() {
-            SIGN_IN.call_once(|| self.start_sign_in(ctx));
-        }
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);

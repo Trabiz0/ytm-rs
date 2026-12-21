@@ -53,8 +53,11 @@ fn run(site: Site) -> Outcome {
     let (tx, rx) = channel();
     ios::show_sheet(site.start(), tx);
     match rx.recv() {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Outcome::Failed(e),
+        Ok(Ok(())) => log::info!("sign-in: the page is up"),
+        Ok(Err(e)) => {
+            log::warn!("sign-in: {e}");
+            return Outcome::Failed(e);
+        }
         Err(_) => return Outcome::Failed("the sheet didn't open".into()),
     }
     let outcome = loop {
@@ -63,10 +66,14 @@ fn run(site: Site) -> Outcome {
         ios::look(site.home(), tx);
         match rx.recv() {
             Ok(Look::Waiting) => {}
-            Ok(Look::Closed) | Err(_) => break Outcome::Cancelled,
+            Ok(Look::Closed) | Err(_) => {
+                log::info!("sign-in: closed");
+                break Outcome::Cancelled;
+            }
             Ok(Look::Cookies(all)) => {
                 // Landing there while signed out has none of these yet.
                 if let Some(c) = session(site, all) {
+                    log::info!("sign-in: signed in");
                     break Outcome::Cookie(c);
                 }
             }
