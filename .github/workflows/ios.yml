@@ -45,6 +45,8 @@ jobs:
   simulator:
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -88,3 +90,12 @@ jobs:
         with:
           name: simulator
           path: shots
+      # The screenshots and logs again, as a branch of only the last run's, to look at without
+      # signing in.
+      - if: always()
+        run: |
+          cd shots
+          git init -q -b ios-test-results
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Simulator run of ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ios-test-results
