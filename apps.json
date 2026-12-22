@@ -17,6 +17,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.5.0.41",
+          "date": "2026-12-22T06:35:22Z",
+          "localizedDescription": "Playlists and albums on a phone: the cover in the middle, the name under it, and the buttons in two rows. Previous, play and next are in the middle at the bottom. Scrolling is drawn in step with the screen, for a smoother 120 Hz.",
+          "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.41.ipa",
+          "size": 17617100,
+          "sha256": "b26d3a04f5250347fe088e38020e3953447e63259e9fe5b9a82e7d3ba9ce5c19",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.5.0.40",
           "date": "2026-12-22T05:28:33Z",
           "localizedDescription": "Google sign-in stays in Aeri instead of opening the YouTube Music app. 120 Hz scrolling once signed in. Artist banners are no longer stretched.",
@@ -62,11 +71,11 @@
           "minOSVersion": "16.0"
         }
       ],
-      "version": "0.5.0.40",
-      "versionDate": "2026-12-22T05:28:33Z",
-      "versionDescription": "Google sign-in stays in Aeri instead of opening the YouTube Music app. 120 Hz scrolling once signed in. Artist banners are no longer stretched.",
-      "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.40.ipa",
-      "size": 17604864
+      "version": "0.5.0.41",
+      "versionDate": "2026-12-22T06:35:22Z",
+      "versionDescription": "Playlists and albums on a phone: the cover in the middle, the name under it, and the buttons in two rows. Previous, play and next are in the middle at the bottom. Scrolling is drawn in step with the screen, for a smoother 120 Hz.",
+      "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.41.ipa",
+      "size": 17617100
     }
   ],
   "news": []
