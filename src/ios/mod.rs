@@ -16,7 +16,10 @@ use objc2_avf_audio::{
     AVAudioSessionRouteChangeReason, AVAudioSessionRouteChangeReasonKey,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSHTTPCookie, NSNotification, NSNotificationCenter, NSNumber, NSObject, NSString, NSURL, NSURLRequest};
-use objc2_ui_kit::{UIApplication, UIModalPresentationStyle, UIPasteboard, UIResponder, UIView, UIViewController};
+use objc2_ui_kit::{
+    UIApplication, UIImpactFeedbackGenerator, UIImpactFeedbackStyle, UIModalPresentationStyle, UIPasteboard, UIResponder, UISelectionFeedbackGenerator, UIView,
+    UIViewController,
+};
 use objc2_web_kit::{WKWebViewConfiguration, WKWebsiteDataStore};
 
 extern_class!(
@@ -143,6 +146,32 @@ pub fn hold_to_paste(ctx: &egui::Context, raw: &mut egui::RawInput) {
 
 fn on_main(f: impl FnOnce(MainThreadMarker) + Send + 'static) {
     DispatchQueue::main().exec_async(move || f(MainThreadMarker::new().expect("the main queue is on the main thread")));
+}
+
+/// A tap felt in the hand (`phone::tap`), as strong as iOS's own for the same thing. Not with
+/// System Haptics off in Settings, which iOS sees to itself.
+pub fn tap(tap: crate::ui::phone::Tap) {
+    use crate::ui::phone::Tap;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    thread_local! {
+        static BUMP: RefCell<Option<Retained<UIImpactFeedbackGenerator>>> = const { RefCell::new(None) };
+        static STEP: RefCell<Option<Retained<UISelectionFeedbackGenerator>>> = const { RefCell::new(None) };
+    }
+    // Kept, and told to be ready for the next: a new one takes a moment to wake up.
+    match tap {
+        Tap::Bump => BUMP.with_borrow_mut(|g| {
+            // The way that isn't deprecated needs iOS 17.5.
+            #[allow(deprecated)]
+            let g = g.get_or_insert_with(|| UIImpactFeedbackGenerator::initWithStyle(UIImpactFeedbackGenerator::alloc(mtm), UIImpactFeedbackStyle::Medium));
+            g.impactOccurred();
+            g.prepare();
+        }),
+        Tap::Step => STEP.with_borrow_mut(|g| {
+            let g = g.get_or_insert_with(|| UISelectionFeedbackGenerator::new(mtm));
+            g.selectionChanged();
+            g.prepare();
+        }),
+    }
 }
 
 /// How far in from each edge the status bar, the notch and the home indicator reach, in iOS

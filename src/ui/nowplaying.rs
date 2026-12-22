@@ -440,7 +440,8 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         let (full_w, focused, open) = ui.ctx().data(|d| d.get_temp::<(f32, bool, bool)>(id)).unwrap_or((220.0, false, false));
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
+        // Not on a phone, where they'd be gone again with the finger: its menu has them.
+        let hovered = !super::phone::here() && extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
         let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, false)));
@@ -543,7 +544,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if rel.clicked() {
         app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
     }
-    let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
+    let up = chip(ui, crate::tr!("ui-up-next"), app.queue_shown());
     if up.clicked() {
         app.toggle_queue();
     }
@@ -817,7 +818,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
         } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
     } else if stacked_portrait {
-        let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
+        let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen, window_w);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
         let col = Rect::from_min_max(col_alone.min.lerp(col_panel.min, glide), col_alone.max.lerp(col_panel.max, glide));
         let side_now = egui::lerp(side_alone..=side_panel, glide);
@@ -994,7 +995,7 @@ fn is_portrait(content: Vec2, was: bool) -> bool {
 
 /// The stacked layout's cover column at the top, the artwork's side, and where the theme's
 /// card for the song goes: under the cover, or over it with `info_card_top`, at its left edge.
-fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool) -> (Rect, f32, Rect) {
+fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool, window_w: f32) -> (Rect, f32, Rect) {
     let np = &look.now_playing;
     let text_h = if !np.shows_info_card(fullscreen) && np.shows_title(fullscreen) {
         let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| fullscreen).unwrap_or([np.title_px, np.artist_px]);
@@ -1011,7 +1012,14 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    let column = (content.height() * 0.48).min(content.height() - if cfg!(target_os = "ios") { 420.0 } else { 600.0 });
+    // On a phone 420, and less with everything bigger: the cover's not to get smaller for it.
+    let (share, panel) = if super::phone::here() {
+        let bigger = 1.0 - super::phone::bar_squeeze(window_w);
+        (0.48 / (1.0 - bigger), 420.0 - 480.0 * bigger)
+    } else {
+        (0.48, 600.0)
+    };
+    let column = (content.height() * share).min(content.height() - panel);
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.
@@ -1527,7 +1535,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let pad = title_card.map_or(0.0, |c| c.pad);
     let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
     // On a phone a title longer than the cover is wide goes on to the edge of the screen.
-    let w = if cfg!(target_os = "ios") && stacked.is_some() && title_card.is_none() {
+    let w = if super::phone::here() && stacked.is_some() && title_card.is_none() {
         match np.title_align {
             crate::preset::Align::Left => col.right() - art.left(),
             crate::preset::Align::Center => col.width(),
@@ -1724,7 +1732,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     if ui.rect_contains_pointer(picture) || hover > 0.0 {
         let over = if ui.rect_contains_pointer(picture) { 1.0 } else { hover };
         let pip = pos2(picture.right() - 30.0, picture.top() + 30.0);
-        if !cfg!(target_os = "ios") && corner_button(ui, pip, icon::PICTURE_IN_PICTURE, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), over).clicked() {
+        if !super::phone::here() && corner_button(ui, pip, icon::PICTURE_IN_PICTURE, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), over).clicked() {
             app.actions.push(Action::Mini(true));
         }
         let full = pos2(picture.right() - 30.0, picture.bottom() - 30.0);
@@ -1950,7 +1958,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     if icon_button(&mut right, icon::SHRINK, 20.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-exit-full-screen"), key = crate::tr!("settings-esc")), false).clicked() {
         app.set_fullscreen(&ctx, false);
     }
-    if !cfg!(target_os = "ios") && icon_button(&mut right, icon::PICTURE_IN_PICTURE, 19.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), false).clicked() {
+    if !super::phone::here() && icon_button(&mut right, icon::PICTURE_IN_PICTURE, 19.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
     let fill_action = if app.video_fill { crate::tr!("player-fit-video") } else { crate::tr!("player-fill-video") };
@@ -2606,6 +2614,10 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         widgets::menu_body(ui, 256.0);
         heard_action_icons(app, ui, track);
         menu_divider(ui);
+        if super::phone::here() {
+            panel_row(app, ui);
+            menu_divider(ui);
+        }
         if lyrics {
             lyric_options(app, ui);
             menu_divider(ui);
@@ -2637,32 +2649,63 @@ pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::mode
     }
 }
 
+/// On a phone: what's with the cover, the choices opening beside the menu.
+fn panel_row(app: &mut App, ui: &mut Ui) {
+    let panels = [
+        (NpTab::Art, crate::tr!("player-panel-cover")),
+        (NpTab::Lyrics, crate::tr!("settings-lyrics")),
+        (NpTab::Related, crate::tr!("player-related")),
+        (NpTab::Comments, crate::tr!("player-comments")),
+    ];
+    let panels = &panels[..if app.show_comments { 4 } else { 3 }];
+    let shown = panels.iter().find(|(tab, _)| *tab == app.np_tab).unwrap_or(&panels[0]).1;
+    submenu_row(ui, crate::tr!("player-panel"), shown, None, None, true, |ui| {
+        widgets::menu_body(ui, 200.0);
+        for &(tab, label) in panels {
+            if widgets::menu_choice(ui, label, tab == app.np_tab) {
+                app.np_tab = tab;
+            }
+        }
+    });
+}
+
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
 pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
-    let minutes = |m: u64| crate::tr!("player-sleep-minutes", minutes = m);
-    let left = match app.sleep {
-        None => crate::tr!("player-sleep-off").to_owned(),
-        Some(Sleep::SongEnd) => crate::tr!("player-sleep-song-end").to_owned(),
-        Some(Sleep::At(at)) => minutes(at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
-    };
+    let left = sleep_left(app.sleep);
     let mut pick = None;
     submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, None, true, |ui| {
         widgets::menu_body(ui, 200.0);
-        if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.sleep.is_none()) {
-            pick = Some(None);
-        }
-        for m in [15, 30, 45, 60] {
-            if widgets::menu_choice(ui, &minutes(m), false) {
-                pick = Some(Some(Sleep::At(Instant::now() + Duration::from_secs(m * 60))));
-            }
-        }
-        if widgets::menu_choice(ui, crate::tr!("player-sleep-song-end"), app.sleep == Some(Sleep::SongEnd)) {
-            pick = Some(Some(Sleep::SongEnd));
-        }
+        pick = sleep_choices(ui, app.sleep);
     });
     if let Some(sleep) = pick {
         app.set_sleep(sleep);
     }
+}
+
+/// What's left on the sleep timer, or that it's off.
+pub(super) fn sleep_left(sleep: Option<Sleep>) -> String {
+    match sleep {
+        None => crate::tr!("player-sleep-off").to_owned(),
+        Some(Sleep::SongEnd) => crate::tr!("player-sleep-song-end").to_owned(),
+        Some(Sleep::At(at)) => crate::tr!("player-sleep-minutes", minutes = at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
+    }
+}
+
+/// The sleep timer's choices, in a menu. The one picked, if one was.
+pub(super) fn sleep_choices(ui: &mut Ui, sleep: Option<Sleep>) -> Option<Option<Sleep>> {
+    let mut pick = None;
+    if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), sleep.is_none()) {
+        pick = Some(None);
+    }
+    for m in [15, 30, 45, 60] {
+        if widgets::menu_choice(ui, &crate::tr!("player-sleep-minutes", minutes = m), false) {
+            pick = Some(Some(Sleep::At(Instant::now() + Duration::from_secs(m * 60))));
+        }
+    }
+    if widgets::menu_choice(ui, crate::tr!("player-sleep-song-end"), sleep == Some(Sleep::SongEnd)) {
+        pick = Some(Some(Sleep::SongEnd));
+    }
+    pick
 }
 
 fn lyric_options(app: &mut App, ui: &mut Ui) {

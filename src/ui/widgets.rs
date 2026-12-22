@@ -2376,6 +2376,18 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
 }
 
 pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
+    // A phone's rows are swiped to the right to join the queue; not while songs are picked.
+    if !super::phone::here() || o.pick || o.selected.is_some() {
+        return song_row(ui, t, o, video_id, acts);
+    }
+    let (resp, added) = super::swipe::adding(ui, &t.id, crate::preset::active().app.row_look.height, |ui| song_row(ui, t, o, video_id, acts));
+    if added {
+        acts.push(Action::Enqueue(t.clone()));
+    }
+    resp
+}
+
+fn song_row(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -2835,7 +2847,8 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         let icons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
         let mut room = icons as f32 * (34.0 + ui.spacing().item_spacing.x);
         room += buttons.iter().map(|b| pill_width(ui, b.label, b.glyph) + ui.spacing().item_spacing.x).sum::<f32>();
-        let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+        let px = super::phone::heading(ui.ctx(), look.heading_px);
+        let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, px)).extra_letter_spacing(look.heading_tracking_em * px).color(theme::text());
         let icon_only = buttons.iter().any(|b| b.glyph.is_some())
             && egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x > ui.available_width() - room;
         if icon_only {

@@ -110,7 +110,7 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
 /// to what was under it the frame before, so the grips have to be gone before a finger
 /// comes down: one there would take the swipe, and the list wouldn't scroll (#190).
 fn finger(ui: &Ui) -> bool {
-    ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
+    super::phone::here() || ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
 }
 
 fn finger_id() -> Id {
@@ -293,7 +293,7 @@ fn gap_at(y: f32, top: f32, row: f32, lowest: usize, end: usize) -> usize {
 
 /// Scroll wanted with the pointer at `y`: up (positive) near the top, down near the
 /// bottom, faster the closer to the edge and beyond it.
-fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
+pub(super) fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
     let near = |dist: f32| ((SCROLL_EDGE - dist) / SCROLL_EDGE).clamp(0.0, 1.0);
     SCROLL_SPEED * (near(y - top) - near(bottom - y))
 }

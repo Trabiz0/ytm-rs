@@ -65,6 +65,10 @@ impl Swipe {
 /// except one taken by `under`, what only swallows input beneath (Now playing's sheet).
 pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, under: Option<egui::Id>) {
     let id = egui::Id::unique(("swipe", key));
+    // Under a phone's queue nothing's swiped but that.
+    if app.queue_sheet.shown() {
+        return ctx.data_mut(|d| d.remove::<Swipe>(id));
+    }
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
     let dragging = ctx.dragged_id().is_some_and(|d| Some(d) != under);
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {

@@ -197,6 +197,9 @@ impl App {
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
+                } else if self.queue.added_first {
+                    // It can be what plays next.
+                    self.prefetch_next();
                 }
             }
             Action::Go(p) => self.go(p),
@@ -206,7 +209,7 @@ impl App {
                     return;
                 }
                 self.drop_pending_play();
-                self.queue.index = Some(i);
+                self.queue.go_to(i);
                 self.queue.drop_explicit();
                 self.picked = true;
                 self.play_current();
@@ -224,16 +227,30 @@ impl App {
                 }
             }
             Action::QueueNext(i) => {
-                if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
+                let first = self.queue.index.map_or(0, |c| c + 1);
+                let moved = if self.queue.added_first { self.queue.move_up(&[i]) } else { self.queue.move_track(i, first) };
+                if moved {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
                 }
                 self.toast(crate::tr!("status-playing-next"));
             }
+            Action::QueueUp(rows) => {
+                if self.queue.move_up(&rows) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
+                    self.prefetch_next();
+                }
+            }
+            // A phone's takes out the songs added by hand; the rest of what's playing stays.
             Action::QueueClear => {
-                if let Some(saved) = self.queue.clear() {
+                let cleared = if self.queue.added_first { self.queue.clear_added() } else { self.queue.clear() };
+                if let Some(saved) = cleared {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
+                    if self.queue.added_first {
+                        self.prefetch_next();
+                    }
                 }
             }
             Action::Undo => self.undo(),
@@ -699,7 +716,7 @@ impl App {
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
         if start {
             self.play_current();
-        } else if next {
+        } else if next || self.queue.added_first {
             self.prefetch_next();
         }
     }
@@ -858,6 +875,9 @@ impl App {
         if esc && !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.top_modal_layer()).is_none() {
             if self.row_drag.take().is_some() {
                 // Just the drag.
+            } else if self.queue_open && super::phone::here() {
+                // Its picks first, then the queue itself, which is over everything.
+                if self.queue.sel.on { self.queue.sel.clear() } else { self.queue_open = false }
             } else if self.fullscreen {
                 self.set_fullscreen(ctx, false);
             } else if self.settings_open && !self.np_open {
@@ -928,7 +948,7 @@ impl App {
     /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).
     pub(super) fn set_np_open(&mut self, open: bool) {
         if open && !self.np_open {
-            self.np_tab = np_tab_on_open(self.np_tab, self.queue_open);
+            self.np_tab = np_tab_on_open(self.np_tab, self.queue_open && !super::phone::here());
         }
         self.np_open = open;
     }
@@ -936,7 +956,7 @@ impl App {
     /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
     pub(super) fn toggle_now_playing(&mut self) {
         let (open, tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
-        self.np_tab = if open && !self.np_open { np_tab_on_open(tab, self.queue_open) } else { tab };
+        self.np_tab = if open && !self.np_open { np_tab_on_open(tab, self.queue_open && !super::phone::here()) } else { tab };
         self.np_open = open;
     }
 
@@ -952,13 +972,14 @@ impl App {
         }
     }
 
-    /// In now playing the queue is its Up next panel; elsewhere, the side panel.
+    /// In now playing the queue is its Up next panel; elsewhere, the side panel. A phone's is
+    /// a sheet over either.
     pub(super) fn queue_shown(&self) -> bool {
-        if self.np_open { self.np_tab == NpTab::UpNext } else { self.queue_open }
+        if self.np_open && !super::phone::here() { self.np_tab == NpTab::UpNext } else { self.queue_open }
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
+        (self.np_tab, self.queue_open) = queue_toggled(self.np_open && !super::phone::here(), self.np_tab, self.queue_open);
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {

@@ -89,6 +89,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
             let rows = Rows::new(app, now).without_replay();
             let mut picked = None;
             egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false).show(ui, |ui| {
+                super::phone::list(ui);
                 for (i, s) in app.related.shelves.iter().enumerate() {
                     let title = browse_label(&s.title);
                     match &s.kind {

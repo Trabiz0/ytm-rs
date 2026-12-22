@@ -20,6 +20,8 @@ player-most-replayed = Most replayed
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
 player-most-replayed-at = Most replayed · { $time }
 player-related = Related
+player-panel = Show
+player-panel-cover = Just the cover
 player-loading-related = Loading related…
 player-no-related = Nothing related for this song
 player-related-load-failed = Couldn't load related music

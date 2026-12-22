@@ -394,6 +394,7 @@ impl App {
                         let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
                         list.show(ui, |ui| {
+                            super::phone::list(ui);
                             for card in &cards {
                                 if let Target::Playlist(id) = &card.target {
                                     // Keyed by playlist, so a row the list shifts under a press

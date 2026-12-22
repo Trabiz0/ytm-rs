@@ -1,9 +1,14 @@
-# The iOS app: an unsigned .ipa to sideload, and a run in the simulator with a screenshot.
+# The iOS app: an unsigned .ipa to sideload, and a run in the simulator with screenshots.
+#
+# Only for a new version, which is a tag: `git tag ios-0.5.0.43 && git push origin ios-0.5.0.43`
+# builds, tests and publishes that one. Every push was a build once, two Macs for an hour
+# each, until GitHub paused the fork's workflows for how much they ran. Run by hand from a
+# branch, it builds and tests, and publishes nothing.
 name: iOS
 
 on:
   push:
-    branches: [ios]
+    tags: ["ios-[0-9]*"]
   workflow_dispatch:
 
 permissions:
@@ -14,25 +19,25 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  # Past the ones built by hand (0.5.0.40 on).
-  BUILD_NUMBER: 1${{ github.run_number }}
 
 jobs:
   ipa:
     # The Intel ones are the easier to get, and it's only a build.
     runs-on: macos-15-intel
     # Slower too.
-    timeout-minutes: 120
-    env:
-      # Nearly the release profile's size and speed, in a fraction of its build time.
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+      # The tag's last number is the build's, after the version the app itself has.
+      - run: |
+          number=0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            number=${GITHUB_REF_NAME##*.}
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            [ "$GITHUB_REF_NAME" = "ios-$version.$number" ] || { echo "::error::$GITHUB_REF_NAME isn't a build of $version"; exit 1; }
+          fi
+          echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
       - run: sh ios/build.sh
       - name: Check the bundle
         run: |
@@ -53,9 +58,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
       - run: sh ios/build.sh sim
       - name: Run it
         run: |
@@ -73,26 +75,30 @@ jobs:
             for _ in $(seq 90); do grep -q 'ytm_rs\] wgpu:' "$log" && break; sleep 1; done
           }
           stop() { alive; xcrun simctl terminate "$id" $app; }
-          # Home; the keyboard over it; a search typed and entered.
+          # Home; the keyboard over it; a search typed and entered. (Where to tap is in the
+          # app's points at its usual 120%: 467 across.)
           run home; sleep 20; shot 1-home; stop
-          run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112'
+          run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:200,105'
           sleep 14; shot 2-keyboard; stop
-          run search SIMCTL_CHILD_YTM_SCRIPT='8:c:300,112;9:t:daft punk;10:k:enter'
+          run search SIMCTL_CHILD_YTM_SCRIPT='8:c:200,105;9:t:daft punk;10:k:enter'
           sleep 18; shot 3-results; stop
           # Scrolling by finger, let go of mid-swipe: how many frames a second.
-          run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SHOW_FPS=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:320,900;10.03:m:320,850;10.06:m:320,780;10.09:m:320,700;10.12:u:320,620;12:w:10;13:w:10;14:w:10'
+          run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SHOW_FPS=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:270,780;10.03:m:270,735;10.06:m:270,665;10.09:m:270,590;10.12:u:270,515;12:w:10;13:w:10;14:w:10'
           sleep 18; shot 14-scroll; stop
           # An artist's page: its banner cut to the phone's width, not squeezed.
           run artist SIMCTL_CHILD_YTM_PAGE=artist:UC_kRDKYrUlrbtrSiyu5Tflg; sleep 16; shot 15-artist; stop
           # The account button's page, Google's own sign-in, and Settings' list.
-          run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403'; sleep 14; shot 7-account; stop
-          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,403;11:c:420,226'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; sleep 25; shot 8-signin-last; stop
-          run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,1041'; sleep 14; shot 9-settings; stop
+          run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,394'; sleep 14; shot 7-account; stop
+          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,394;11:c:326,213'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; sleep 25; shot 8-signin-last; stop
+          run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,847'; sleep 14; shot 9-settings; stop
           # A song found by name, in now playing; then the queue over the page.
           run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1
           sleep 16; shot 4-nowplaying; stop
           run queue SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1
           sleep 16; shot 5-queue; stop
+          # A song in it swiped away, and one moved by its bars.
+          run swipe SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1 SIMCTL_CHILD_YTM_SCRIPT='12:d:330,493;12.05:m:300,494;12.1:m:240,495;12.2:m:190,495;12.3:u:180,495;14:d:437,407;14.05:m:437,434;14.1:m:437,494;14.2:m:437,545'
+          sleep 18; shot 16-queue-drag; stop
           # A song 40 s before its end; it ends with the app in the background, and the next starts.
           run play SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,dQw4w9WgXcQ,dQw4w9WgXcQ SIMCTL_CHILD_YTM_SEEK=172
           sleep 8
@@ -141,6 +147,7 @@ jobs:
   # (apps.json, alone on the branch ios-source) points to it.
   publish:
     needs: [ipa, simulator]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -153,8 +160,8 @@ jobs:
         with:
           name: Aeri-ipa
       - run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1).$BUILD_NUMBER
-          tag=ios-$version
+          tag=$GITHUB_REF_NAME
+          version=${tag#ios-}
           # What changed: the last commit's message.
           export NOTES=$(git log -1 --format=%B)
           mkdir source
@@ -177,6 +184,6 @@ jobs:
           git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" ios-source
           cd ..
           # A release too, where GitHub allows it.
-          gh release create "$tag" Aeri.ipa --target "$GITHUB_SHA" --title "Aeri for iOS $version" \
+          gh release create "$tag" Aeri.ipa --title "Aeri for iOS $version" \
             --notes "Unsigned, for SideStore, AltStore, LiveContainer or Sideloadly. Source: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ios-source/apps.json" \
             || echo "::warning::no release: GitHub refused it"

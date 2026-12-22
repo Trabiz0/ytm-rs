@@ -488,7 +488,13 @@ impl App {
         if self.hide_explicit && track.explicit {
             return;
         }
-        self.queue.adopt(s.queue, s.index, s.unshuffled);
+        let entries = s.queue.into_iter().enumerate().map(|(i, track)| Entry {
+            track,
+            added: self.queue.added_first && s.added.contains(&i),
+            auto: s.auto.contains(&i),
+            ..Entry::default()
+        });
+        self.queue.adopt(entries.collect::<Vec<_>>(), s.index, s.unshuffled);
         self.queue_list = s.list;
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
@@ -641,9 +647,12 @@ impl App {
 
     pub(super) fn session_json(&self) -> Option<String> {
         let (queue, index) = self.queue.saved()?;
+        let [added, auto] = self.queue.saved_marks();
         serde_json::to_string(&Session {
             queue,
             index,
+            added,
+            auto,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
             position_ms: self.audio.status.position().as_millis() as u64,
@@ -1025,7 +1034,7 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.runs_out() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);

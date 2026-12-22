@@ -10,7 +10,7 @@ use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
-use super::{Action, App, LibTab, Page, Selection};
+use super::{Action, App, LibTab, Page, Selection, phone};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
@@ -18,6 +18,11 @@ use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
+
+/// A card's side here, `gap` apart: `CARD`, or what lets a phone's screen have two.
+fn card_side(ui: &Ui, gap: f32) -> f32 {
+    phone::card_side(ui.ctx(), ui.available_width(), gap, CARD)
+}
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
@@ -47,7 +52,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
-        ui.set_max_width((ui.available_width() - 20.0).max(0.0));
+        phone::list(ui);
+        ui.set_max_width((ui.available_width() - phone::page_margins(ui.ctx())[1]).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
         // Choosing a match for a transferred song follows onto every page but the
         // transfer's own, so hunting the right version never looks like it lost the pick.
@@ -194,6 +200,7 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
             app.refresh();
         }
     } else {
+        let card = if card == CARD { card_side(ui, 18.0) } else { card };
         widgets::skeleton(ui, now, rows, card);
     }
 }
@@ -278,10 +285,11 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
     let g = arrive::group(ui, id);
     let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-show-all")), None));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let side = card_side(ui, 18.0);
+    h_scroll(ui, id, nudge, cards.len(), side, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     });
     all
@@ -296,10 +304,11 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
     let g = arrive::group(ui, id);
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_buttons(ui, title, None, None, Some(shelf_arrows(ui, id, more)), button.as_slice(), None));
     let nudge = r as i32 - l as i32;
-    let reached_end = h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let side = card_side(ui, 18.0);
+    let reached_end = h_scroll(ui, id, nudge, cards.len(), side, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     }).1;
     (reached_end, clicked.is_some())
@@ -326,20 +335,24 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     let dur_w = widgets::list_dur_w(tracks.iter().copied());
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
-        for (c, col) in tracks.chunks(rows.max(1)).enumerate() {
-            ui.allocate_ui(vec2(col_w, rows as f32 * 60.0), |ui| {
-                ui.set_width(col_w);
-                ui.vertical(|ui| {
-                    for (i, t) in col.iter().enumerate() {
-                        let o = RowOpts { dur_w, ..rows_ctx.opts(liked, t, None, false) };
-                        let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
-                        if widgets::row_activated(ui, &resp, rows_ctx.transfer_pick) {
-                            picked = Some(c * rows + i);
+        // Past its start, a swipe to the right goes back to that.
+        let scrolled = ui.clip_rect().left() > ui.max_rect().left() + 0.5;
+        super::swipe::off(ui, scrolled, |ui| {
+            for (c, col) in tracks.chunks(rows.max(1)).enumerate() {
+                ui.allocate_ui(vec2(col_w, rows as f32 * 60.0), |ui| {
+                    ui.set_width(col_w);
+                    ui.vertical(|ui| {
+                        for (i, t) in col.iter().enumerate() {
+                            let o = RowOpts { dur_w, ..rows_ctx.opts(liked, t, None, false) };
+                            let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
+                            if widgets::row_activated(ui, &resp, rows_ctx.transfer_pick) {
+                                picked = Some(c * rows + i);
+                            }
                         }
-                    }
+                    });
                 });
-            });
-        }
+            }
+        });
     });
     if let Some(i) = picked {
         acts.push(rows_ctx.open_song(Track::clone(tracks[i])));
@@ -736,7 +749,8 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
     }
     if loading_more {
-        widgets::skeleton(ui, now, 1, CARD);
+        let side = card_side(ui, 18.0);
+        widgets::skeleton(ui, now, 1, side);
     }
 }
 
@@ -757,17 +771,17 @@ fn same_home_section(a: &str, b: &str) -> bool {
     a == b || (listen_again(a) && listen_again(b))
 }
 
-/// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE`) for videos when enabled,
-/// otherwise square (`CARD`).
-fn card_width(c: &Card, widescreen: bool) -> f32 {
-    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { CARD }
+/// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE` where a square one is `CARD`)
+/// for videos when enabled, otherwise square (`side`).
+fn card_width(c: &Card, widescreen: bool, side: f32) -> f32 {
+    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE * side / CARD } else { side }
 }
 
-fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
+fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, side: f32, row: &[(usize, &Card, f32)]) {
     ui.spacing_mut().item_spacing.x = 18.0;
     for &(i, c, w) in row {
         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, CARD), w > CARD, is_liked, None, acts));
+        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, side), w > side, is_liked, None, acts));
     }
 }
 
@@ -784,9 +798,10 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
     let g = arrive::group(ui, id);
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), buttons, hide));
     let nudge = r as i32 - l as i32;
-    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+    let side = card_side(ui, 18.0);
+    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen, side))).collect();
     let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
-    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
+    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, side, &row));
     clicked
 }
 
@@ -806,29 +821,30 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
+    let side = card_side(ui, 18.0);
     if !speed_dial_wide(cards, widescreen) {
-        let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
-        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
+        let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), side, 18.0));
+        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), side, 18.0, |ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
             for (col, stack) in cards.chunks(rows).enumerate() {
                 ui.vertical(|ui| {
-                    ui.set_width(CARD);
+                    ui.set_width(side);
                     ui.spacing_mut().item_spacing.y = 18.0;
                     for (row, c) in stack.iter().enumerate() {
                         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                        arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                        arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, side, is_liked, None, acts));
                     }
                 });
             }
         });
         return;
     }
-    let columns = speed_dial_columns(cards, widescreen);
+    let columns = speed_dial_columns(cards, widescreen, side);
     let widths: Vec<f32> = columns.iter().map(|(w, _)| *w).collect();
-    if !speed_dial_two_rows(&widths, ui.available_width(), 18.0) {
-        let single: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+    if !speed_dial_two_rows(&widths, ui.available_width(), side, 18.0) {
+        let single: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen, side))).collect();
         let widths: Vec<f32> = single.iter().map(|(_, _, w)| *w).collect();
-        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single));
+        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, side, &single));
         return;
     }
     h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| {
@@ -840,7 +856,7 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
                 for &i in stack {
                     let c = cards[i];
                     let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                    arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(*w, CARD), *w > CARD, is_liked, None, acts));
+                    arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(*w, side), *w > side, is_liked, None, acts));
                 }
             });
         }
@@ -857,20 +873,20 @@ fn speed_dial_rows(cards: usize, visible: usize) -> usize {
 /// Whether the speed dial needs the widescreen layout: only with widescreen cards on and
 /// a video among its cards. Otherwise it keeps its square columns.
 fn speed_dial_wide(cards: &[&Card], widescreen: bool) -> bool {
-    cards.iter().any(|c| card_width(c, widescreen) > CARD)
+    cards.iter().any(|c| card_width(c, widescreen, CARD) > CARD)
 }
 
 /// The widescreen speed dial's columns, as `(width, card indices)`: two videos stacked in
 /// a wide column, two square cards in a square one, each column where its first card
 /// falls. A card left without a partner of its shape goes in a column of its own at the
 /// end, so no column mid-shelf has an empty half.
-fn speed_dial_columns(cards: &[&Card], widescreen: bool) -> Vec<(f32, Vec<usize>)> {
+fn speed_dial_columns(cards: &[&Card], widescreen: bool, side: f32) -> Vec<(f32, Vec<usize>)> {
     let mut columns: Vec<(f32, Vec<usize>)> = Vec::new();
     // The column waiting for a second card, square and wide.
     let mut open: [Option<usize>; 2] = [None, None];
     for (i, c) in cards.iter().enumerate() {
-        let w = card_width(c, widescreen);
-        let kind = usize::from(w > CARD);
+        let w = card_width(c, widescreen, side);
+        let kind = usize::from(w > side);
         match open[kind].take() {
             Some(col) => columns[col].1.push(i),
             None => {
@@ -885,9 +901,9 @@ fn speed_dial_columns(cards: &[&Card], widescreen: bool) -> Vec<(f32, Vec<usize>
 
 /// Whether the widescreen speed dial's columns (`widths`) reach the page's edge (`full`
 /// wide); on a wide page where two rows would end short, one row goes instead.
-fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
-    let visible = widgets::shelf_visible(full, CARD, gap);
-    let edge = visible as f32 * (CARD + gap) - gap;
+fn speed_dial_two_rows(widths: &[f32], full: f32, side: f32, gap: f32) -> bool {
+    let visible = widgets::shelf_visible(full, side, gap);
+    let edge = visible as f32 * (side + gap) - gap;
     let row = if widths.is_empty() { 0.0 } else { widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32 };
     row + 1e-3 >= edge
 }
@@ -932,10 +948,11 @@ fn new_releases(app: &mut App, ui: &mut Ui, now: f64) {
     let acts = &mut app.actions;
     ui.add_space(14.0);
     let g = arrive::group(ui, "new-releases");
+    let side = card_side(ui, 20.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for (i, c) in e.new_all.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     });
 }
@@ -1163,7 +1180,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 if !pick && !tracks.is_empty() {
                     ui.set_min_height(38.0);
                 }
-                ui.label(RichText::new(crate::tr!("nav-songs")).font(theme::bold(24.0)));
+                ui.label(RichText::new(crate::tr!("nav-songs")).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
                 // A song played alone starts its radio; this plays the songs found, in order
                 // (these and More songs), as a list does.
                 if !pick && !tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
@@ -1260,7 +1277,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     card_row(ui, &shelf("podcasts"), crate::tr!("nav-podcasts"), &r.podcasts, acts);
     if !episodes.is_empty() {
         ui.add_space(26.0);
-        ui.label(RichText::new(crate::tr!("nav-episodes")).font(theme::bold(24.0)));
+        ui.label(RichText::new(crate::tr!("nav-episodes")).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
         ui.add_space(10.0);
         let dur_w = widgets::list_dur_w(episodes.iter().copied().take(6));
         for (i, t) in episodes.iter().copied().take(6).enumerate() {
@@ -1306,7 +1323,7 @@ fn show_all_pill(ui: &mut Ui) -> bool {
 /// A search section's heading, with Show all at its end when there's more than it shows.
 fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        ui.label(RichText::new(title).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
         show_all && show_all_pill(ui)
     })
     .inner
@@ -1324,10 +1341,11 @@ fn found_cards(ui: &mut Ui, id: &str, title: &str, cards: &[Card], all: &[Card],
     let show_all = search_heading(ui, title, true);
     ui.add_space(12.0);
     let g = arrive::group(ui, id);
-    h_scroll(ui, id, 0, cards.len(), CARD, 18.0, |ui| {
+    let side = card_side(ui, 18.0);
+    h_scroll(ui, id, 0, cards.len(), side, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     });
     show_all
@@ -1348,14 +1366,15 @@ fn search_all_cards(app: &mut App, ui: &mut Ui, q: &str, scope: Scope, section: 
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
         close = widgets::icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked();
-        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        ui.label(RichText::new(title).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
     });
     ui.add_space(14.0);
     let g = arrive::group(ui, ("search-all", section));
+    let side = card_side(ui, 20.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     });
     if close {
@@ -1394,7 +1413,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         if widgets::icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
             close = true;
         }
-        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        ui.label(RichText::new(title).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
         if !pick && section == SearchSection::Songs && !found.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
             acts.push(Action::PlayFound(found.iter().map(|&t| t.clone()).collect(), 0));
         }
@@ -1494,7 +1513,7 @@ const SONGS_MIN_W: f32 = 320.0;
 /// `pick`: choosing a transfer match, so clicking a song picks it.
 fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Action>) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(crate::tr!("nav-top-result")).font(theme::bold(24.0)));
+        ui.label(RichText::new(crate::tr!("nav-top-result")).font(theme::bold(phone::heading(ui.ctx(), 24.0))));
         ui.add_space(8.0);
         // Narrower in a window too narrow for it.
         let w = ui.available_width().clamp(260.0, TOP_RESULT_W);
@@ -1583,7 +1602,7 @@ const STACKED_BELOW: f32 = 600.0;
 /// How big the cover is there.
 const STACKED_COVER: f32 = 260.0;
 
-/// A button under an album's or playlist's name.
+/// A button under an album's, playlist's or artist's name.
 enum HeadPill<'a> {
     Play,
     /// On from this song of the list.
@@ -1593,6 +1612,8 @@ enum HeadPill<'a> {
     Select,
     /// Into the library (`true`), or out of it.
     Save(String, bool),
+    /// To an artist: whether you are already.
+    Subscribe(bool),
     /// The download was cancelled: the songs on their way finish first.
     Stopping,
     /// The download, as far as this says.
@@ -1600,6 +1621,45 @@ enum HeadPill<'a> {
     Downloaded,
     Download,
     More,
+}
+
+impl HeadPill<'_> {
+    /// Its label and its icon.
+    fn face(&self) -> (String, Option<char>) {
+        let (label, glyph) = match self {
+            // Play's and Select's turn to Pause and Done, as they draw them.
+            HeadPill::Play => (tr!("ui-play"), Some(icon::PLAY)),
+            HeadPill::Select => (tr!("ui-select"), Some(icon::LIST_CHECKS)),
+            HeadPill::Resume(_) => (tr!("ui-resume"), Some(icon::HISTORY)),
+            HeadPill::Shuffle => (tr!("ui-shuffle"), Some(icon::SHUFFLE)),
+            HeadPill::Radio(_) => (tr!("ui-radio"), Some(icon::RADIO)),
+            HeadPill::Save(_, true) => (tr!("ui-save-library"), None),
+            HeadPill::Save(_, false) => (tr!("ui-remove-library"), None),
+            HeadPill::Subscribe(false) => (tr!("ui-subscribe"), None),
+            HeadPill::Subscribe(true) => (tr!("ui-subscribed"), None),
+            HeadPill::Stopping => (tr!("ui-stopping"), None),
+            HeadPill::Downloading(progress) => (progress.as_str(), Some(icon::X)),
+            HeadPill::Downloaded => (tr!("ui-downloaded"), Some(icon::CHECK)),
+            HeadPill::Download => (tr!("settings-download"), Some(icon::DOWNLOAD)),
+            HeadPill::More => ("", Some(icon::ELLIPSIS_VERTICAL)),
+        };
+        (label.to_owned(), glyph)
+    }
+
+    /// The least width it takes, with either label where it turns between two (Play and
+    /// Pause), so the rows don't change with them.
+    fn least(&self, ui: &Ui) -> f32 {
+        let (label, glyph) = self.face();
+        let other = match self {
+            HeadPill::More => return 38.0,
+            HeadPill::Play => tr!("ui-pause"),
+            HeadPill::Select => tr!("ui-done"),
+            HeadPill::Subscribe(false) => tr!("ui-subscribed"),
+            HeadPill::Subscribe(true) => tr!("ui-subscribe"),
+            _ => &label,
+        };
+        widgets::pill_least(ui, &label, glyph).max(widgets::pill_least(ui, other, glyph))
+    }
 }
 
 /// Buttons at least `least` wide in rows of `full`, `gap` apart: each row's first button and
@@ -1622,6 +1682,22 @@ fn pill_rows(least: &[f32], gap: f32, full: f32) -> Vec<(usize, Vec<f32>)> {
             (start, own.iter().map(|w| w + spare).collect())
         })
         .collect()
+}
+
+/// `pills` in rows as wide as the page (`pill_rows`), each drawn by `draw` at the width it's given.
+fn pill_grid(ui: &mut Ui, pills: &[HeadPill], mut draw: impl FnMut(&mut Ui, &HeadPill, f32)) {
+    const GAP: f32 = 10.0;
+    let least: Vec<f32> = pills.iter().map(|pill| pill.least(ui)).collect();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        for (first, widths) in pill_rows(&least, GAP, ui.available_width()) {
+            ui.horizontal(|ui| {
+                for (pill, width) in pills[first..].iter().zip(widths) {
+                    draw(ui, pill, width);
+                }
+            });
+        }
+    });
 }
 
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
@@ -1767,28 +1843,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         None => {}
     }
     pills.push(HeadPill::More);
-    let face = |pill: &HeadPill| -> (String, Option<char>) {
-        let (label, glyph) = match pill {
-            // Play's and Select's turn to Pause and Done, as they draw them.
-            HeadPill::Play => (tr!("ui-play"), Some(icon::PLAY)),
-            HeadPill::Select => (tr!("ui-select"), Some(icon::LIST_CHECKS)),
-            HeadPill::Resume(_) => (tr!("ui-resume"), Some(icon::HISTORY)),
-            HeadPill::Shuffle => (tr!("ui-shuffle"), Some(icon::SHUFFLE)),
-            HeadPill::Radio(_) => (tr!("ui-radio"), Some(icon::RADIO)),
-            HeadPill::Save(_, true) => (tr!("ui-save-library"), None),
-            HeadPill::Save(_, false) => (tr!("ui-remove-library"), None),
-            HeadPill::Stopping => (tr!("ui-stopping"), None),
-            HeadPill::Downloading(progress) => (progress.as_str(), Some(icon::X)),
-            HeadPill::Downloaded => (tr!("ui-downloaded"), Some(icon::CHECK)),
-            HeadPill::Download => (tr!("settings-download"), Some(icon::DOWNLOAD)),
-            HeadPill::More => ("", Some(icon::ELLIPSIS_VERTICAL)),
-        };
-        (label.to_owned(), glyph)
-    };
     let page = &app.page;
     let (selection, find) = (&mut app.selection, &mut app.find);
     let draw = |ui: &mut Ui, pill: &HeadPill, width: Option<f32>, selection: &mut Selection, find: &ListFind, acts: &mut Vec<Action>| {
-        let (label, glyph) = face(pill);
+        let (label, glyph) = pill.face();
         let resp = match pill {
             HeadPill::Play => return play_pill(ui, acts, &target, width, || (!tracks.is_empty()).then(|| play_all(find, page, tracks))),
             HeadPill::Select => return select_pill(ui, selection, page, width),
@@ -1872,7 +1930,6 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     };
 
     if stacked {
-        const GAP: f32 = 10.0;
         ui.vertical_centered(|ui| {
             cover(ui, ui.available_width().min(STACKED_COVER), acts);
             ui.add_space(22.0);
@@ -1893,28 +1950,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         });
         ui.add_space(18.0);
-        // Room for either label of the two that turn (Play and Pause), so the rows don't
-        // change with them.
-        let least: Vec<f32> = pills.iter().map(|pill| {
-            let (label, glyph) = face(pill);
-            let other = match pill {
-                HeadPill::More => return 38.0,
-                HeadPill::Play => tr!("ui-pause"),
-                HeadPill::Select => tr!("ui-done"),
-                _ => &label,
-            };
-            widgets::pill_least(ui, &label, glyph).max(widgets::pill_least(ui, other, glyph))
-        }).collect();
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-            for (first, widths) in pill_rows(&least, GAP, ui.available_width()) {
-                ui.horizontal(|ui| {
-                    for (pill, width) in pills[first..].iter().zip(widths) {
-                        draw(ui, pill, Some(width), selection, find, acts);
-                    }
-                });
-            }
-        });
+        pill_grid(ui, &pills, |ui, pill, width| draw(ui, pill, Some(width), selection, find, acts));
         if let Some(d) = description {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| describe(ui, d, acts, true));
@@ -2126,7 +2162,11 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    // Smaller where the banner's too narrow for all of it, and cut short past that.
+    let name = |px: f32, most: f32| widgets::galley(ui, &a.name, theme::bold(px), Color32::WHITE, most);
+    let room = w - 56.0;
+    let name = name((58.0 * room / name(58.0, f32::INFINITY).size().x).clamp(32.0, 58.0), room);
+    ui.painter().galley(base - vec2(0.0, 44.0 + name.size().y), name, Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -2138,30 +2178,41 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
     }
     ui.add_space(18.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let first = songs().next();
-        play_pill(ui, acts, &Target::Artist(id.to_owned()), None, || {
-            first.map(|_| Action::Play(queue(), 0))
-        });
-        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && first.is_some() {
-            acts.push(Action::Shuffle(queue()));
+    let first = songs().next();
+    let mut pills = vec![HeadPill::Play, HeadPill::Shuffle];
+    pills.extend(first.map(HeadPill::Radio));
+    pills.extend(a.channel_id.is_some().then_some(HeadPill::Subscribe(a.subscribed)));
+    let mut draw = |ui: &mut Ui, pill: &HeadPill, width: Option<f32>| {
+        if matches!(pill, HeadPill::Play) {
+            return play_pill(ui, acts, &Target::Artist(id.to_owned()), width, || first.map(|_| Action::Play(queue(), 0)));
         }
-        if let Some(first) = first
-            && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                acts.push(radio(first, &a.mix));
-            }
+        let (label, glyph) = pill.face();
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
-        if a.channel_id.is_some()
-            && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
-        {
-            acts.push(Action::Subscribe(!a.subscribed));
+        let on = !(subscribing && matches!(pill, HeadPill::Subscribe(_)));
+        if !ui.add_enabled_ui(on, |ui| widgets::pill_sized(ui, &label, glyph, false, width)).inner.clicked() {
+            return;
         }
-    });
+        match pill {
+            HeadPill::Shuffle if first.is_some() => acts.push(Action::Shuffle(queue())),
+            HeadPill::Radio(first) => acts.push(radio(first, &a.mix)),
+            HeadPill::Subscribe(on) => acts.push(Action::Subscribe(!on)),
+            _ => {}
+        }
+    };
+    if w < STACKED_BELOW {
+        pill_grid(ui, &pills, |ui, pill, width| draw(ui, pill, Some(width)));
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for pill in &pills {
+                draw(ui, pill, None);
+            }
+        });
+    }
     if !top.is_empty() {
         ui.add_space(26.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(if uploaded { crate::tr!("nav-songs") } else { crate::tr!("nav-top-songs") }).font(theme::bold(24.0)).color(theme::text()));
+            ui.label(RichText::new(if uploaded { crate::tr!("nav-songs") } else { crate::tr!("nav-top-songs") }).font(theme::bold(phone::heading(ui.ctx(), 24.0))).color(theme::text()));
             if let Some(pl) = &a.top_playlist {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pill(ui, crate::tr!("nav-show-all"), None, false).clicked() {
@@ -2335,6 +2386,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
     let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
+        let size = card_side(ui, 20.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
             for (k, &i) in order.iter().enumerate() {
@@ -2342,7 +2394,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
                     widgets::Side { pinned: has(pinned), hidden: has(hidden) }
                 });
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], size, false, pin, acts));
             }
         });
     };
@@ -2601,7 +2653,7 @@ impl SettingsTab {
     /// Whether this device has what the category sets: a phone has no mini player window,
     /// shortcuts, Discord or icon to swap.
     pub(super) fn here(self) -> bool {
-        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
+        !(phone::here() && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -2788,7 +2840,9 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     ctx.move_to_top(layer);
     // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
     // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
+    let mut over = ctx.layer_painter(layer);
+    over.set_clip_rect(ctx.viewport_rect());
+    over.rect_filled(ctx.viewport_rect(), 0.0, theme::shade(0.45 * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
@@ -2925,6 +2979,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
+        phone::list(ui);
         let w = ui.available_width();
         let col = (w - 48.0).clamp(0.0, SETTINGS_COLUMN);
         let side = ((w - col) / 2.0).min(127.0) as i8;
@@ -3133,7 +3188,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() {
+    } else if !edit.has_focus() && !phone::here() {
         // `/` goes to the search box, as on the web.
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
@@ -3774,7 +3829,7 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         let folder = crate::downloads::folder().display().to_string();
         setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
-            if cfg!(target_os = "ios") {
+            if phone::here() {
                 return;
             }
             if pill(ui, tr!("settings-change"), None, false).clicked() {
@@ -4371,7 +4426,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        settings_zoom(ui);
+        settings_zoom(app, ui);
         divider(ui);
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
@@ -4380,7 +4435,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
             toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
         });
-        if cfg!(target_os = "ios") {
+        if phone::here() {
             divider(ui);
             let desc = format!("{}\n{}", tr!("settings-show-fps-desc"), super::fps::last_scroll());
             setting_row(ui, tr!("settings-show-fps"), Some(&desc), |ui| {
@@ -4396,17 +4451,23 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Appearance › Zoom: the size of everything, as Ctrl + plus / minus sets it.
-fn settings_zoom(ui: &mut Ui) {
+/// Settings › Appearance › Zoom: the size of everything, as Ctrl + plus / minus sets it. On a
+/// phone it's how much bigger than the size where the most fits.
+fn settings_zoom(app: &mut App, ui: &mut Ui) {
     const STEPS: [f32; 9] = [0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
     let pct = |z: f32| format!("{}%", (z * 100.0).round() as i32);
-    let zoom = ui.ctx().zoom_factor();
+    let (zoom, steps, desc) = if phone::here() {
+        let side = phone::short_side(ui.ctx());
+        (phone::size(side, app.phone_size), phone::sizes(side).collect(), tr!("settings-zoom-phone-desc"))
+    } else {
+        (ui.ctx().zoom_factor(), STEPS.to_vec(), tr!("settings-zoom-desc"))
+    };
     let mut pick = None;
-    setting_row(ui, tr!("settings-zoom"), Some(tr!("settings-zoom-desc")), |ui| {
+    setting_row(ui, tr!("settings-zoom"), Some(desc), |ui| {
         let btn = dropdown_button(ui, &pct(zoom), 120.0, tr!("settings-zoom"));
         widgets::menu_popup(&btn).show(|ui| {
             widgets::menu_body(ui, 120.0);
-            for z in STEPS {
+            for z in steps {
                 if option_row(ui, &pct(z), (z - zoom).abs() < 0.005).clicked() {
                     pick = Some(z);
                     ui.close();
@@ -4414,8 +4475,10 @@ fn settings_zoom(ui: &mut Ui) {
             }
         });
     });
-    if let Some(z) = pick {
-        ui.ctx().set_zoom_factor(z);
+    match pick {
+        Some(z) if phone::here() => app.phone_size = Some(z),
+        Some(z) => ui.ctx().set_zoom_factor(z),
+        None => {}
     }
 }
 
@@ -4608,7 +4671,11 @@ fn settings_home(app: &mut App, ui: &mut Ui) {
             }
             let w = ui.available_width();
             let base = widgets::ui_base();
-            let g = widgets::galley_based(ui, text, theme::regular(13.0), theme::text_dim(), w, base);
+            let g = if phone::here() {
+                widgets::galley_wrapped(ui, text, theme::regular(13.0), theme::text_dim(), w, 4)
+            } else {
+                widgets::galley_based(ui, text, theme::regular(13.0), theme::text_dim(), w, base)
+            };
             let (rect, _) = ui.allocate_exact_size(vec2(w, (g.size().y + 26.0).max(58.0)), Sense::hover());
             let x = if base.is_some() { rect.right() - g.size().x } else { rect.left() };
             ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
@@ -4654,7 +4721,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         });
         // The rest is a desktop window's.
-        if cfg!(target_os = "ios") {
+        if phone::here() {
             return;
         }
         divider(ui);
@@ -4740,6 +4807,10 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Advanced: how the window's drawn, which takes a restart.
 fn settings_advanced(app: &mut App, ui: &mut Ui) {
+    // On a phone it's always Metal, and there's no file picker for the settings file.
+    if phone::here() {
+        return;
+    }
     settings_section(ui, tr!("settings-advanced"), None, None, |ui| {
         if cfg!(target_os = "linux") {
             use super::titlebar::Choice;
@@ -4760,10 +4831,6 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                 });
             });
             divider(ui);
-        }
-        // Always Metal there, and no file picker for the settings file.
-        if cfg!(target_os = "ios") {
-            return;
         }
         let api = crate::renderer::api_name();
         let title = tr!("settings-draw-with", api = api);
@@ -5014,7 +5081,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
 /// Settings › Updates.
 fn settings_updates(app: &mut App, ui: &mut Ui) {
     // A sideloaded app is updated by sideloading the next one.
-    if cfg!(target_os = "ios") {
+    if phone::here() {
         return;
     }
     let state = app.updater.as_ref().map(|u| u.state());
@@ -6232,17 +6299,28 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     // A control wider than its room (a long button label, in some languages) takes
     // more, as wide as it was last frame, so the text never runs under it.
     let drawn = ui.scope_id().with(("setting-control", title));
-    let control_w = control_w.max(ui.data(|d| d.get_temp::<f32>(drawn)).unwrap_or(0.0));
-    let text_w = (w - control_w - 20.0).max(200.0);
+    let last = ui.data(|d| d.get_temp::<Vec2>(drawn));
+    // On a phone's screen a narrower one leaves the rest to the text, and one that would
+    // leave it too little goes under it, this tall.
+    let fit = phone::upright(ui.ctx());
+    let control_w = if fit { last.map_or(control_w, |s| s.x) } else { control_w.max(last.map_or(0.0, |s| s.x)) };
+    let under = (fit && w - control_w < 180.0).then(|| last.map_or(36.0, |s| s.y));
+    let text_w = if under.is_some() { w } else { (w - control_w - 20.0).max(if fit { 0.0 } else { 200.0 }) };
     let base = widgets::ui_base();
-    let title_g = widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base);
+    // A phone has no pointer to show what's cut off: it goes on to more lines there.
+    let title_g = if fit {
+        widgets::galley_wrapped_based(ui, title, theme::semibold(14.5), theme::text(), text_w, 3, base)
+    } else {
+        widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base)
+    };
     // Up to three lines, and as many again for each line the description starts itself.
-    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, 3 * (1 + d.matches('\n').count()), base));
+    let lines = if fit { 9 } else { 3 };
+    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, lines * (1 + d.matches('\n').count()), base));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
-    let h = (text_h + 26.0).max(58.0);
+    let h = (text_h + 26.0).max(58.0) + under.map_or(0.0, |h| h + 10.0);
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
-    let top = rect.center().y - text_h / 2.0;
+    let top = rect.center().y - (text_h + under.map_or(0.0, |h| h + 10.0)) / 2.0;
     // In a right-to-left language, the text starts at the right of its column.
     let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
     let title_pos = pos2(x(&title_g), top);
@@ -6251,13 +6329,20 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
         let desc_pos = pos2(x(&g), top + title_g.size().y + 3.0);
         widgets::galley_tipped(ui, desc_pos, g, theme::with_alpha(theme::text_dim(), fade), d);
     }
-    let ctl = Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max);
+    let ctl = match under {
+        Some(h) => Rect::from_min_size(pos2(rect.left(), top + text_h + 10.0), vec2(w, h)),
+        None => Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max),
+    };
     let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
     control(&mut cui);
-    let used = cui.min_rect().width();
-    if used > control_w + 0.5 {
+    let used = cui.min_rect().size();
+    if used.x > control_w + 0.5 || (fit && last.is_none_or(|s| (s - used).abs().max_elem() > 0.5)) {
         ui.data_mut(|d| d.insert_temp(drawn, used));
         ui.ctx().request_repaint();
+        if fit {
+            // Laid out again before it's seen.
+            ui.ctx().request_discard("a setting's control has another size");
+        }
     }
     Some(row)
 }
@@ -6866,19 +6951,19 @@ mod speed_dial_tests {
     fn widescreen_rows_share_their_columns() {
         let (song, video) = (item(false), item(true));
         let cards = [&song, &video, &song, &song, &video, &song, &song];
-        let columns = speed_dial_columns(&cards, true);
+        let columns = speed_dial_columns(&cards, true, CARD);
         assert_eq!(columns, [(CARD, vec![0, 2]), (CARD_WIDE, vec![1, 4]), (CARD, vec![3, 5]), (CARD, vec![6])]);
         // Every card is in exactly one column, and every column holds the same shape.
         let mut all: Vec<usize> = columns.iter().flat_map(|(_, s)| s.clone()).collect();
         all.sort_unstable();
         assert_eq!(all, (0..cards.len()).collect::<Vec<_>>());
         for (w, stack) in &columns {
-            assert!(stack.iter().all(|&i| super::card_width(cards[i], true) == *w));
+            assert!(stack.iter().all(|&i| super::card_width(cards[i], true, CARD) == *w));
         }
 
         // An unpaired video goes at the end rather than leaving a half-empty column mid-shelf.
         let one_video = [&video, &song, &song, &song, &song];
-        assert_eq!(speed_dial_columns(&one_video, true), [(CARD, vec![1, 2]), (CARD, vec![3, 4]), (CARD_WIDE, vec![0])]);
+        assert_eq!(speed_dial_columns(&one_video, true, CARD), [(CARD, vec![1, 2]), (CARD, vec![3, 4]), (CARD_WIDE, vec![0])]);
     }
 
     /// The widescreen speed dial falls back to one row where two would end short.
@@ -6886,10 +6971,10 @@ mod speed_dial_tests {
     fn widescreen_two_rows_only_while_they_reach_the_edge() {
         let widths = [CARD, CARD_WIDE, CARD, CARD, CARD_WIDE, CARD];
         let row = widths.iter().sum::<f32>() + 18.0 * 5.0;
-        assert!(speed_dial_two_rows(&widths, shelf_width(6), 18.0));
-        assert!(speed_dial_two_rows(&widths, row, 18.0));
-        assert!(!speed_dial_two_rows(&widths, shelf_width(9), 18.0));
-        assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), 18.0));
+        assert!(speed_dial_two_rows(&widths, shelf_width(6), CARD, 18.0));
+        assert!(speed_dial_two_rows(&widths, row, CARD, 18.0));
+        assert!(!speed_dial_two_rows(&widths, shelf_width(9), CARD, 18.0));
+        assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), CARD, 18.0));
     }
 }
 
@@ -7041,6 +7126,57 @@ mod song_grid_tests {
         // Podcast episode shelves and shelves with every track hidden don't show Play all.
         assert!(play_all_center(&ctx, &rows_ctx, &tracks, false).is_none());
         assert!(play_all_center(&ctx, &rows_ctx, &[track("b", true)], true).is_none());
+    }
+
+    /// A shelf's songs join the queue with a swipe to the right from its start, and from
+    /// further on that goes back to it.
+    #[test]
+    fn on_a_phone_a_swipe_adds_a_song_or_goes_along_the_shelf() {
+        let _phone = crate::ui::phone::pretend();
+        let ctx = egui::Context::default();
+        let liked = HashSet::new();
+        let tracks: Vec<Track> = (0..12).map(|i| track(&format!("s{i}"), false)).collect();
+        let rows_ctx = rows(false);
+        let mut time = 1.0;
+        let mut frame = |events: Vec<Event>| -> Vec<String> {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(376.0, 500.0))), time: Some(time), predicted_dt: 1.0 / 60.0, events, ..Default::default() };
+            time += 1.0 / 60.0;
+            let mut acts = Vec::new();
+            ctx.run_ui(raw, |ui| {
+                acts.clear();
+                song_grid(ui, &rows_ctx, &liked, &mut acts, "test-shelf", "Song mixes", None, &tracks, 4, true, false, None);
+            }).textures_delta.clear();
+            acts.iter().map(|a| match a {
+                Action::Enqueue(t) => t.id.clone(),
+                _ => "?".to_owned(),
+            }).collect()
+        };
+        let mut swipe = |x: f32, by: f32| -> Vec<String> {
+            let y = 200.0;
+            let touch = |phase, p| Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: p, force: None };
+            let press = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let mut did = Vec::new();
+            for _ in 0..90 {
+                did.extend(frame(vec![]));
+            }
+            let from = pos2(x, y);
+            did.extend(frame(vec![touch(egui::TouchPhase::Start, from), Event::PointerMoved(from), press(from, true)]));
+            for i in 1..=20 {
+                let p = pos2(x + by * i as f32 / 20.0, y);
+                did.extend(frame(vec![touch(egui::TouchPhase::Move, p), Event::PointerMoved(p)]));
+            }
+            let to = pos2(x + by, y);
+            did.extend(frame(vec![touch(egui::TouchPhase::End, to), press(to, false), Event::PointerGone]));
+            did
+        };
+        let first = swipe(80.0, 150.0);
+        assert_eq!(first.len(), 1, "{first:?}");
+        let row: usize = first[0][1..].parse().unwrap();
+        assert!(row < 4);
+        assert!(swipe(300.0, -260.0).is_empty());
+        // Now it's further along: this only goes back.
+        assert!(swipe(60.0, 280.0).is_empty());
+        assert_eq!(swipe(80.0, 150.0), first);
     }
 }
 

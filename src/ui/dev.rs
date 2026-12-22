@@ -133,7 +133,7 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
 }
 
 /// Dev hook: `YTM_SCRIPT="<secs>:<step>;…"` drives a test window that has no mouse or
-/// keyboard, with seconds from the first frame. Steps: `m:x,y` moves the pointer, `c:x,y`
+/// keyboard, with seconds from the first frame. A phone's has a finger for a mouse. Steps: `m:x,y` moves the pointer, `c:x,y`
 /// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `a:1` holds Alt down until `a:0`, `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
 pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     use std::sync::OnceLock;
@@ -155,6 +155,8 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     static STEPS: OnceLock<Vec<(f64, Step)>> = OnceLock::new();
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     static ALT: AtomicBool = AtomicBool::new(false);
+    // The finger's on the screen.
+    static TOUCHING: AtomicBool = AtomicBool::new(false);
     let steps = STEPS.get_or_init(|| {
         let point = |v: &str| v.split_once(',').and_then(|(x, y)| Some(egui::pos2(x.parse().ok()?, y.parse().ok()?)));
         let button = |kind: &str| if kind.starts_with('m') { egui::PointerButton::Middle } else { egui::PointerButton::Primary };
@@ -189,12 +191,27 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
         steps.sort_by(|a, b| a.0.total_cmp(&b.0));
         steps
     });
+    let touch = |phase, pos| egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos, force: None };
     let now = START.get_or_init(Instant::now).elapsed().as_secs_f64();
     let mut next = NEXT.load(Ordering::Relaxed);
     while let Some((_, step)) = steps.get(next).filter(|(at, _)| *at <= now) {
         next += 1;
         match step {
-            Step::Move(p) => raw.events.push(egui::Event::PointerMoved(*p)),
+            Step::Move(p) => {
+                if TOUCHING.load(Ordering::Relaxed) {
+                    raw.events.push(touch(egui::TouchPhase::Move, *p));
+                }
+                raw.events.push(egui::Event::PointerMoved(*p));
+            }
+            // As a finger comes and goes on a phone.
+            Step::Press(p, button @ egui::PointerButton::Primary, pressed) if super::phone::here() => {
+                TOUCHING.store(*pressed, Ordering::Relaxed);
+                raw.events.push(touch(if *pressed { egui::TouchPhase::Start } else { egui::TouchPhase::End }, *p));
+                raw.events.push(egui::Event::PointerButton { pos: *p, button: *button, pressed: *pressed, modifiers: egui::Modifiers::NONE });
+                if !pressed {
+                    raw.events.push(egui::Event::PointerGone);
+                }
+            }
             Step::Press(p, button, pressed) => raw.events.push(egui::Event::PointerButton { pos: *p, button: *button, pressed: *pressed, modifiers: egui::Modifiers::NONE }),
             Step::Resize(p) => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(p.to_vec2())),
             Step::Text(text) => raw.events.push(egui::Event::Text((*text).to_owned())),
@@ -226,8 +243,8 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
         }
     }
     NEXT.store(next, Ordering::Relaxed);
-    // Held, as a real Alt is: in the focused window.
-    if ALT.load(Ordering::Relaxed) {
+    // Held, as a real Alt is: in the focused window. A phone's app always is.
+    if ALT.load(Ordering::Relaxed) || super::phone::here() {
         raw.focused = true;
     }
     // A repaint asked for here wouldn't last the frame: an idle window has to be kept going.

@@ -547,7 +547,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             // After the current song and the other songs people added, ahead of autoplay. In
             // By listener at the end, after their other songs, for the turns to place it.
             let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
+            while app.queue.entries.get(at).is_some_and(Entry::queued) {
                 at += 1;
             }
             app.queue.insert_at(at, entry);
@@ -576,7 +576,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Seek { pos } => app.apply(Action::Seek(pos as f32 / 1000.0)),
         Cmd::Jump { index } => {
             if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.entries.len()) {
-                app.queue.index = Some(i);
+                app.queue.go_to(i);
                 app.queue.drop_explicit();
                 app.play_current();
             }
@@ -986,7 +986,7 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
         Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueClear => app.toast(crate::tr!("jam-host-only-queue")),
-        Action::QueueMove { .. } => app.toast(crate::tr!("jam-host-only-queue")),
+        Action::QueueMove { .. } | Action::QueueUp(_) => app.toast(crate::tr!("jam-host-only-queue")),
         Action::Seek(secs) => request(app, Cmd::Seek { pos: (secs.max(0.0) * 1000.0) as u64 }),
         Action::TogglePlay => request(app, Cmd::Toggle),
         a => return Some(a),

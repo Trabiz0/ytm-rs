@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use super::pages::{filter_show, page_title, setting_row, settings_card, settings_section as section};
+use super::phone;
 use super::widgets::{self, icon_at, named, paint_cover, pill, text_at};
 use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
@@ -182,6 +183,29 @@ fn fmt_secs(s: u64) -> String {
     }
 }
 
+fn heading(ui: &Ui, text: impl Into<String>, px: f32) -> RichText {
+    RichText::new(text).font(theme::bold(phone::heading(ui.ctx(), px))).color(theme::text())
+}
+
+/// What a page is about, with its `buttons` (right to left) beside it in `room`. A phone held
+/// upright has no such room: they go under it.
+fn titled(ui: &mut Ui, room: f32, title: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
+    let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
+    if phone::upright(ui.ctx()) {
+        title(ui);
+        ui.add_space(12.0);
+        ui.horizontal(|ui| ui.with_layout(right_to_left, buttons));
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - room).max(200.0));
+            title(ui);
+        });
+        ui.with_layout(right_to_left, buttons);
+    });
+}
+
 // --------------------------------------------------------------------- the page
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -219,7 +243,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
         badge(ui, r);
         ui.add_space(6.0);
-        ui.label(RichText::new(crate::tr!("transfer-title")).font(theme::bold(30.0)).color(theme::text()));
+        ui.add(egui::Label::new(heading(ui, crate::tr!("transfer-title"), 30.0)).wrap());
     });
     ui.add_space(4.0);
     dim(ui, crate::tr!("transfer-intro"));
@@ -917,32 +941,29 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
     let paused = job.paused;
     // Searching is done and some songs need a look: they wait until the user starts on them.
     let to_check = (job.phase == Phase::Review).then(|| job.doubts.iter().filter(|d| d.decision.is_none()).count());
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - if to_check.is_some() { 400.0 } else { 230.0 }).max(200.0));
-            ui.add_space(4.0);
-            ui.label(RichText::new(&title).font(theme::bold(28.0)).color(theme::text()));
-            ui.add_space(2.0);
-            dim(
-                ui,
-                if to_check.is_some() {
-                    crate::tr!("transfer-review-ready")
-                } else {
-                    crate::tr!("transfer-progress-background")
-                },
-            );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
-            ui.add_space(8.0);
-            match to_check {
-                Some(n) => {
-                    let label = crate::tr!("transfer-check-count", count = fmt_n(n));
-                    check = big_button(ui, &label, accent, true, 220.0);
-                }
-                None => pause = pill(ui, if paused { crate::tr!("transfer-resume") } else { crate::tr!("ui-pause") }, None, false).clicked(),
+    let about = |ui: &mut Ui| {
+        ui.add_space(4.0);
+        ui.label(heading(ui, &title, 28.0));
+        ui.add_space(2.0);
+        dim(
+            ui,
+            if to_check.is_some() {
+                crate::tr!("transfer-review-ready")
+            } else {
+                crate::tr!("transfer-progress-background")
+            },
+        );
+    };
+    titled(ui, if to_check.is_some() { 400.0 } else { 230.0 }, about, |ui| {
+        cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+        ui.add_space(8.0);
+        match to_check {
+            Some(n) => {
+                let label = crate::tr!("transfer-check-count", count = fmt_n(n));
+                check = big_button(ui, &label, accent, true, 220.0);
             }
-        });
+            None => pause = pill(ui, if paused { crate::tr!("transfer-resume") } else { crate::tr!("ui-pause") }, None, false).clicked(),
+        }
     });
     ui.add_space(16.0);
     if !app.xfer.pending.is_empty() {
@@ -1247,25 +1268,22 @@ fn review(app: &mut App, ui: &mut Ui) {
     breadcrumb(app, ui);
     let mut finish = false;
     let mut list = false;
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 300.0).max(200.0));
-            ui.add_space(4.0);
-            let title = match left {
-                0 => crate::tr!("transfer-reviewed").to_owned(),
-                n => crate::tr!("transfer-check-count", count = fmt_n(n)),
-            };
-            ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
-            ui.add_space(2.0);
-            dim(ui, crate::tr!("transfer-review-intro"));
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
-            ui.add_space(8.0);
-            if pill(ui, crate::tr!("transfer-all-songs"), Some(icon::CHEVRON_LEFT), false).on_hover_text(crate::tr!("transfer-back-matches")).clicked() {
-                list = true;
-            }
-        });
+    let about = |ui: &mut Ui| {
+        ui.add_space(4.0);
+        let title = match left {
+            0 => crate::tr!("transfer-reviewed").to_owned(),
+            n => crate::tr!("transfer-check-count", count = fmt_n(n)),
+        };
+        ui.label(heading(ui, title, 28.0));
+        ui.add_space(2.0);
+        dim(ui, crate::tr!("transfer-review-intro"));
+    };
+    titled(ui, 300.0, about, |ui| {
+        finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
+        ui.add_space(8.0);
+        if pill(ui, crate::tr!("transfer-all-songs"), Some(icon::CHEVRON_LEFT), false).on_hover_text(crate::tr!("transfer-back-matches")).clicked() {
+            list = true;
+        }
     });
     ui.add_space(12.0);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
@@ -1737,6 +1755,14 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
         Dest::Liked => format!("{} · {time}", numbered(crate::tr!("transfer-liked"), sum.added)),
         Dest::Playlist(_) => format!("{} · {} · {time}", numbered(crate::tr!("transfer-private-playlists"), sum.playlists.len()), numbered(crate::tr!("nav-songs"), sum.added)),
     };
+    let under = phone::upright(ui.ctx());
+    let mut buttons = |ui: &mut Ui| {
+        another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
+        ui.add_space(8.0);
+        if sum.playlists.len() <= 1 {
+            done_links(ui, result, actions);
+        }
+    };
     ui.horizontal(|ui| {
         let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
         if result.dest == Dest::Liked {
@@ -1747,22 +1773,22 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
         }
         ui.add_space(18.0);
         ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 330.0).max(200.0));
+            ui.set_width(if under { ui.available_width() } else { (ui.available_width() - 330.0).max(200.0) });
             ui.add_space(22.0);
             ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
             ui.add_space(2.0);
-            ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
+            ui.label(heading(ui, title, 32.0));
             ui.add_space(2.0);
             ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
-            ui.add_space(8.0);
-            if sum.playlists.len() <= 1 {
-                done_links(ui, result, actions);
-            }
-        });
+        if !under {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), &mut buttons);
+        }
     });
+    if under {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), &mut buttons));
+    }
     if sum.playlists.len() > 1 {
         ui.horizontal_wrapped(|ui| done_links(ui, result, actions));
     }
