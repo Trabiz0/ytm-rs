@@ -17,7 +17,7 @@ version = {
     "minOSVersion": info["MinimumOSVersion"],
 }
 older = json.load(open(old))["apps"][0]["versions"] if old else []
-older = [v for v in older if v["version"] != version["version"]][:4]
+older = [v for v in older if v["version"] != version["version"]][:5]
 app = {
     "name": "Aeri",
     "bundleIdentifier": info["CFBundleIdentifier"],

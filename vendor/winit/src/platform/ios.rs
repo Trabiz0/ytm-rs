@@ -439,3 +439,24 @@ pub enum StatusBarStyle {
 /// that had ever run in the process left the sign-in sheet's page white.
 pub static HIGH_REFRESH_RATE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Aeri: see [`frame_shown`], in microseconds; the second is 0 when there's no telling.
+static FRAME_SHOWN: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// Aeri: how long after its start the frame being drawn is on the screen, and how long the
+/// screen takes from one frame to the next, in seconds. `None` when it isn't drawn in step
+/// with the screen: nothing's moving, or it may not be held at its full rate
+/// ([`HIGH_REFRESH_RATE`]).
+pub fn frame_shown() -> Option<(f64, f64)> {
+    let [shown, every] =
+        [0, 1].map(|i| FRAME_SHOWN[i].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6);
+    (every > 0.0).then_some((shown, every))
+}
+
+pub(crate) fn set_frame_shown(shown: Option<(f64, f64)>) {
+    let (shown, every) = shown.unwrap_or_default();
+    for (to, secs) in FRAME_SHOWN.iter().zip([shown, every]) {
+        to.store((secs * 1e6).round() as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+}

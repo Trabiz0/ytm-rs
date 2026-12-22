@@ -448,6 +448,9 @@ fn centered(area: Rect, size: Vec2, frame: Vec2, scale: f32, zoom: f32) -> Place
 
 /// Below the full window's minimum size (points), with a little slack for rounding.
 fn too_small(size: Vec2) -> bool {
+    if super::dev_var("YTM_SIZE").is_some() {
+        return false;
+    }
     size.x < crate::MIN_SIZE[0] - 1.0 || size.y < crate::MIN_SIZE[1] - 1.0
 }
 

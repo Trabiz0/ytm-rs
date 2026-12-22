@@ -158,6 +158,12 @@ pub fn galley_wrapped_based(
     ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
 }
 
+/// `g` again with each of its rows in the middle, for a label in a centred layout.
+pub fn centered_galley(ui: &Ui, g: &egui::Galley) -> std::sync::Arc<egui::Galley> {
+    let job = egui::text::LayoutJob { halign: egui::Align::Center, ..(*g.job).clone() };
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
 /// `text` in rows no wider than `width` by `measure`, broken between words, at most
 /// `rows` of them, the last ending in "…" when there was more. A word wider than a row
 /// has one to itself.
@@ -679,8 +685,26 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None).0
+    pill_sized(ui, label, glyph, primary, None)
 }
+
+/// [`pill`], `width` wide with what's on it in the middle (`None`: as wide as that takes).
+pub fn pill_sized(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: Option<f32>) -> Response {
+    pill_button(ui, label, glyph, primary, true, None, width).0
+}
+
+/// A [`pill`] with only `glyph` on it, `width` wide.
+pub fn glyph_pill(ui: &mut Ui, name: &str, glyph: char, width: f32) -> Response {
+    pill_button(ui, name, Some(glyph), false, false, None, Some(width)).0
+}
+
+/// The least width [`pill_sized`] shows this label whole in.
+pub fn pill_least(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
+    pill_width(ui, label, glyph) - 2.0 * (18.0 - PILL_SIDE)
+}
+
+/// What a [`pill_sized`] keeps clear at each end.
+const PILL_SIDE: f32 = 10.0;
 
 /// How wide `pill` draws this label, for centering a row of them.
 pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
@@ -689,14 +713,14 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target)).1
+    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), None).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>) -> (Response, bool) {
-    // Laid out once; the colour is given when it's painted.
-    let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, sized: Option<f32>) -> (Response, bool) {
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    // Laid out once; the colour is given when it's painted.
+    let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, sized.map_or(f32::INFINITY, |w| w - icon_w - 2.0 * PILL_SIDE));
+    let width = sized.unwrap_or_else(|| if labelled { pill_width(ui, label, glyph) } else { 38.0 });
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
@@ -723,7 +747,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0;
+    let mut x = if sized.is_some() { r.center().x - (icon_w + text.size().x) / 2.0 } else { r.left() + 18.0 };
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
@@ -2855,7 +2879,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, None).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }
@@ -3336,6 +3360,21 @@ pub fn skeleton_rows(ui: &mut Ui, time: f64, rows: usize) {
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
     }
+}
+
+/// Shimmering placeholders for an album or playlist whose header is stacked: a cover `side`
+/// wide, its name, its byline and two rows of buttons in the middle, then its songs.
+pub fn skeleton_stacked(ui: &mut Ui, time: f64, side: f32) {
+    let full = ui.available_width();
+    ui.add_space(18.0);
+    for (width, height, radius, gap) in [(side, side, 10.0, 26.0), (220.0, 26.0, 6.0, 12.0), (150.0, 12.0, 4.0, 24.0), (full, 38.0, 19.0, 10.0), (full, 38.0, 19.0, 30.0)] {
+        let (row, _) = ui.allocate_exact_size(vec2(full, height), Sense::hover());
+        let r = Rect::from_center_size(row.center(), vec2(width.min(full), height));
+        ui.painter().rect_filled(r, radius, theme::glass_panel(0.06));
+        shimmer_band(ui, r, radius, time);
+        ui.add_space(gap);
+    }
+    skeleton_rows(ui, time, 5);
 }
 
 /// Shimmering placeholder blocks while a page loads.

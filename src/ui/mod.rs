@@ -3270,6 +3270,14 @@ impl eframe::App for App {
         self.zoom = ctx.zoom_factor();
         #[cfg(target_os = "ios")]
         {
+            // The frame's time is when the screen shows it, one refresh after the one before.
+            // By when each is drawn, never quite as evenly apart, a scroll glides on in uneven
+            // steps. Never back, from such a frame to one drawn whenever.
+            if let Some((until_shown, every)) = winit::platform::ios::frame_shown() {
+                raw.time = raw.time.map(|t| t + until_shown);
+                raw.predicted_dt = every as f32;
+            }
+            raw.time = raw.time.map(|t| t.max(ctx.input(|i| i.time)));
             let mut inset = crate::ios::safe_area();
             // The home indicator's own strip is thinner than what iOS keeps clear for it.
             inset.bottom *= 0.65;

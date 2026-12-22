@@ -197,7 +197,8 @@ fn main() -> eframe::Result {
         .with_title("Aeri")
         .with_app_id("ytm-rs")
         .with_inner_size(DEFAULT_SIZE)
-        .with_min_inner_size(MIN_SIZE)
+        // Dev hook: YTM_SIZE opens a window of any size, a phone's too.
+        .with_min_inner_size(if std::env::var_os("YTM_SIZE").is_some() { [1.0; 2] } else { MIN_SIZE })
         // Windows, and Linux where the desktop draws none: the app draws its own title
         // bar (see `ui::titlebar`).
         .with_decorations(!ui::custom_titlebar())

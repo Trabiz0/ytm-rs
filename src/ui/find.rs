@@ -175,9 +175,9 @@ impl ListFind {
         rows
     }
 
-    /// The box, for a list of `tracks`, with how many match inside it: true when what's
-    /// looked for changed.
-    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
+    /// The box, for a list of `tracks`, at most `most` wide, with how many match inside it:
+    /// true when what's looked for changed.
+    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track], most: f32) -> bool {
         let total = tracks.iter().filter(|t| !(self.hide_explicit && t.explicit)).count();
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
@@ -186,7 +186,7 @@ impl ListFind {
         if total < MIN_SONGS && self.query.is_empty() {
             return false;
         }
-        let w = ui.available_width().min(BOX_W);
+        let w = ui.available_width().min(most);
         let (rect, field) = ui.allocate_exact_size(vec2(w, BOX_H), Sense::click());
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
         ui.painter().rect_filled(rect, BOX_H / 2.0, theme::glass(0.09));

@@ -1,20 +1,22 @@
 #![allow(clippy::unnecessary_cast)]
 use std::cell::{Cell, RefCell};
-use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::encode::{Encode, Encoding};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
-use objc2_foundation::{CGFloat, CGPoint, CGRect, MainThreadMarker, NSObject, NSSet, NSString};
+use objc2_foundation::{
+    CGFloat, CGPoint, CGRect, MainThreadMarker, NSObject, NSProcessInfo, NSSet, NSString,
+};
 use objc2_ui_kit::{
-    UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
+    UIApplication, UIApplicationState, UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
     UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput, UIPanGestureRecognizer,
     UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
     UITextInputTraits, UITouch, UITouchPhase, UITouchType, UITraitEnvironment, UIView,
 };
 
 use super::app_state::{self, EventWrapper};
+use super::pace::Pace;
 use super::window::WinitUIWindow;
 use crate::dpi::PhysicalPosition;
 use crate::event::{ElementState, Event, Force, KeyEvent, Touch, TouchPhase, WindowEvent};
@@ -34,10 +36,17 @@ pub struct WinitViewState {
     pinch_last_delta: Cell<CGFloat>,
     pan_last_delta: Cell<CGPoint>,
 
-    // Aeri: see `keep_rate`.
+    // Aeri: see `keep_rate`. Times are `uptime`'s.
     display_link: RefCell<Option<Retained<NSObject>>>,
-    last_draw: Cell<Option<Instant>>,
-    rate_until: Cell<Option<Instant>>,
+    last_draw: Cell<f64>,
+    rate_until: Cell<f64>,
+    pace: RefCell<Pace>,
+}
+
+/// The clock of display links and touches, in seconds.
+fn uptime() -> f64 {
+    // SAFETY: a plain getter.
+    unsafe { msg_send![&NSProcessInfo::processInfo(), systemUptime] }
 }
 
 /// `CAFrameRateRange`.
@@ -79,17 +88,29 @@ declare_class!(
         // either of a view that has `drawRect:`.
         #[method(displayLayer:)]
         fn display_layer(&self, _layer: &AnyObject) {
-            self.redraw();
+            // Not right after a frame of the display link's: with its next one, then.
+            let draw = self.ivars().pace.borrow_mut().ask(uptime());
+            if draw {
+                self.redraw();
+            }
         }
 
         #[method(displayLinkTick:)]
         fn display_link_tick(&self, link: &AnyObject) {
+            let now = uptime();
             if self.covered() {
-                // Gone altogether, not paused: even a paused one left WebKit's page white.
-                let _: () = unsafe { msg_send![link, invalidate] };
-                self.ivars().display_link.replace(None);
-            } else if self.ivars().rate_until.get().map_or(true, |until| Instant::now() >= until) {
+                self.drop_link();
+            } else if now >= self.ivars().rate_until.get() {
                 let _: () = unsafe { msg_send![link, setPaused: true] };
+                self.unlinked();
+            } else {
+                // SAFETY: plain getters: this refresh of the screen, and the next.
+                let (at, next): (f64, f64) =
+                    unsafe { (msg_send![link, timestamp], msg_send![link, targetTimestamp]) };
+                let draw = self.ivars().pace.borrow_mut().tick(now, at, next - at);
+                if draw {
+                    self.redraw();
+                }
             }
         }
 
@@ -401,8 +422,9 @@ impl WinitView {
             pan_last_delta: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
 
             display_link: RefCell::new(None),
-            last_draw: Cell::new(None),
-            rate_until: Cell::new(None),
+            last_draw: Cell::new(0.0),
+            rate_until: Cell::new(0.0),
+            pace: RefCell::default(),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
 
@@ -415,15 +437,25 @@ impl WinitView {
         this
     }
 
+    /// Aeri: asks for a frame: from the display link while it runs, at the screen's next
+    /// refresh, else from UIKit.
+    pub(crate) fn request_redraw(&self) {
+        let draw = self.ivars().pace.borrow_mut().ask(uptime());
+        if draw {
+            self.setNeedsDisplay();
+        }
+    }
+
     fn redraw(&self) {
         let mtm = MainThreadMarker::new().unwrap();
         let window = self.window().unwrap();
         // Frames in a row are something moving: a scroll gliding on, an animation.
-        let now = Instant::now();
-        let last = self.ivars().last_draw.replace(Some(now));
-        if last.is_some_and(|last| now - last < Duration::from_millis(25)) {
+        let now = uptime();
+        if now - self.ivars().last_draw.replace(now) < 0.025 {
             self.keep_rate(now);
         }
+        let shown = self.ivars().pace.borrow_mut().begin(now);
+        crate::platform::ios::set_frame_shown(shown.map(|(at, every)| (at - now, every)));
         app_state::handle_nonuser_event(
             mtm,
             EventWrapper::StaticEvent(Event::WindowEvent {
@@ -431,22 +463,29 @@ impl WinitView {
                 event: WindowEvent::RedrawRequested,
             }),
         );
+        crate::platform::ios::set_frame_shown(None);
+        self.ivars().pace.borrow_mut().end(uptime());
     }
 
-    /// Holds a 120 Hz screen at its full rate for the next half second. iOS runs it at 60
-    /// or less until something asks, and only a display link can. Nothing's held while the
-    /// picture is still: it would cost battery.
-    fn keep_rate(&self, now: Instant) {
+    /// Holds a 120 Hz screen at its full rate for the next half second, and draws in step
+    /// with it (see `Pace`). iOS runs it at 60 or less until something asks, and only a
+    /// display link can. Nothing's held while the picture is still: it would cost battery.
+    fn keep_rate(&self, now: f64) {
         // Under a sheet (the sign-in page) the app's own picture isn't what's seen, and a
         // display link of ours there kept WebKit's from showing at all: a white sheet.
         let allowed = crate::platform::ios::HIGH_REFRESH_RATE.load(std::sync::atomic::Ordering::Relaxed);
         if self.covered() || !allowed {
-            if let Some(link) = self.ivars().display_link.take() {
-                let _: () = unsafe { msg_send![&link, invalidate] };
-            }
+            self.drop_link();
             return;
         }
-        self.ivars().rate_until.set(Some(now + Duration::from_millis(500)));
+        // In the background it wouldn't call, and what's asked for there (the app's logic, for
+        // the next song) would wait for it.
+        let app = UIApplication::sharedApplication(MainThreadMarker::from(self));
+        // SAFETY: a plain getter, on the main thread.
+        if unsafe { app.applicationState() } == UIApplicationState::Background {
+            return;
+        }
+        self.ivars().rate_until.set(now + 0.5);
         let mut link = self.ivars().display_link.borrow_mut();
         // SAFETY: main thread; the selectors and types are CADisplayLink's own. It keeps
         // the view alive, which lasts as long as the app does.
@@ -460,12 +499,31 @@ impl WinitView {
                 let range = FrameRateRange { minimum: 80.0, maximum: 120.0, preferred: 120.0 };
                 let _: () = msg_send![&link, setPreferredFrameRateRange: range];
                 let main: Retained<NSObject> = msg_send_id![class!(NSRunLoop), mainRunLoop];
-                // `NSRunLoopCommonModes`.
-                let modes = NSString::from_str("kCFRunLoopCommonModes");
-                let _: () = msg_send![&link, addToRunLoop: &*main, forMode: &*modes];
+                // `NSDefaultRunLoopMode`: the one winit's own observers run in. In another,
+                // it's asleep, and a frame would be one it isn't ready for.
+                let mode = NSString::from_str("kCFRunLoopDefaultMode");
+                let _: () = msg_send![&link, addToRunLoop: &*main, forMode: &*mode];
                 link
             });
             let _: () = msg_send![&**link, setPaused: false];
+        }
+        self.ivars().pace.borrow_mut().start(now);
+    }
+
+    /// Ends the display link. Not a pause: even a paused one left WebKit's page white.
+    fn drop_link(&self) {
+        if let Some(link) = self.ivars().display_link.take() {
+            // SAFETY: CADisplayLink's own, on the main thread.
+            let _: () = unsafe { msg_send![&link, invalidate] };
+            self.unlinked();
+        }
+    }
+
+    /// The display link won't call: a frame it was to draw is UIKit's to ask for.
+    fn unlinked(&self) {
+        let waiting = self.ivars().pace.borrow_mut().stop();
+        if waiting {
+            self.setNeedsDisplay();
         }
     }
 
@@ -572,9 +630,11 @@ impl WinitView {
     }
 
     fn handle_touches(&self, touches: &NSSet<UITouch>) {
-        self.keep_rate(Instant::now());
+        let now = uptime();
+        self.keep_rate(now);
         let window = self.window().unwrap();
         let mut touch_events = Vec::new();
+        let mut moved = false;
         let os_supports_force = app_state::os_capabilities().force_touch;
         for touch in touches {
             let logical_location = touch.locationInView(None);
@@ -615,6 +675,7 @@ impl WinitView {
                 UITouchPhase::Cancelled => TouchPhase::Cancelled,
                 _ => panic!("unexpected touch phase: {phase:?}"),
             };
+            moved |= phase == TouchPhase::Moved;
 
             let physical_location = {
                 let scale_factor = self.contentScaleFactor();
@@ -634,6 +695,7 @@ impl WinitView {
                 }),
             }));
         }
+        self.ivars().pace.borrow_mut().touch(now, moved);
         let mtm = MainThreadMarker::new().unwrap();
         app_state::handle_nonuser_events(mtm, touch_events);
     }
