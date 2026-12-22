@@ -433,3 +433,9 @@ pub enum StatusBarStyle {
     LightContent,
     DarkContent,
 }
+
+/// Aeri: whether a 120 Hz screen may be held at its full rate while something moves. Off,
+/// iOS picks the rate itself. The app keeps it off while it's signed out: a display link
+/// that had ever run in the process left the sign-in sheet's page white.
+pub static HIGH_REFRESH_RATE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);

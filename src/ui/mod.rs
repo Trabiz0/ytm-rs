@@ -2525,6 +2525,7 @@ impl eframe::App for App {
         // The layout is a desktop window's: on a phone it's drawn smaller, to have the room.
         #[cfg(target_os = "ios")]
         {
+            winit::platform::ios::HIGH_REFRESH_RATE.store(self.logged_in, std::sync::atomic::Ordering::Relaxed);
             let points = ctx.viewport_rect().size().min_elem() * ctx.zoom_factor();
             let zoom = (points / 560.0).clamp(0.7, 1.0);
             if points > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {

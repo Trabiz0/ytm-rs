@@ -439,7 +439,8 @@ impl WinitView {
     fn keep_rate(&self, now: Instant) {
         // Under a sheet (the sign-in page) the app's own picture isn't what's seen, and a
         // display link of ours there kept WebKit's from showing at all: a white sheet.
-        if self.covered() {
+        let allowed = crate::platform::ios::HIGH_REFRESH_RATE.load(std::sync::atomic::Ordering::Relaxed);
+        if self.covered() || !allowed {
             if let Some(link) = self.ivars().display_link.take() {
                 let _: () = unsafe { msg_send![&link, invalidate] };
             }
