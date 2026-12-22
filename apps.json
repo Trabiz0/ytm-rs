@@ -17,6 +17,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.5.0.31",
+          "date": "2026-12-22T04:58:24Z",
+          "localizedDescription": "Fixes the white Google sign-in page. The 120 Hz request that broke it is off for now.",
+          "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.31.ipa",
+          "size": 19713822,
+          "sha256": "c7635dfdae7284cff367042472455ea01ccd4b0ca2ed1344b309060cae5329d7",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.5.0.26",
           "date": "2026-12-21T22:57:43Z",
           "localizedDescription": "Sign-in page showing again: no 120 Hz under a sheet",
@@ -44,11 +53,11 @@
           "minOSVersion": "16.0"
         }
       ],
-      "version": "0.5.0.26",
-      "versionDate": "2026-12-21T22:57:43Z",
-      "versionDescription": "Sign-in page showing again: no 120 Hz under a sheet",
-      "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.26/Aeri.ipa",
-      "size": 19724106
+      "version": "0.5.0.31",
+      "versionDate": "2026-12-22T04:58:24Z",
+      "versionDescription": "Fixes the white Google sign-in page. The 120 Hz request that broke it is off for now.",
+      "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.31.ipa",
+      "size": 19713822
     }
   ],
   "news": []
