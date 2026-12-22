@@ -1,0 +1,27 @@
+[2026-12-21T23:46:00Z INFO  ytm_rs::backdrop] backdrop: None
+[2026-12-21T23:46:00Z WARN  wgpu_core::instance] Missing downlevel flags: DownlevelFlags(INDIRECT_EXECUTION | BASE_VERTEX | CUBE_ARRAY_TEXTURES | COMPARISON_SAMPLERS)
+    The underlying API or device in use does not support enough features to be a fully compliant implementation of WebGPU. A subset of the features can still be used. If you are running this program on native and not in a browser and wish to limit the features you use to the supported subset, call Adapter::downlevel_properties or Device::downlevel_properties to get a listing of the features the current platform supports.
+[2026-12-21T23:46:00Z WARN  wgpu_core::instance] DownlevelCapabilities {
+        flags: DownlevelFlags(
+            COMPUTE_SHADERS | FRAGMENT_WRITABLE_STORAGE | READ_ONLY_DEPTH_STENCIL | NON_POWER_OF_TWO_MIPMAPPED_TEXTURES | INDEPENDENT_BLEND | VERTEX_STORAGE | ANISOTROPIC_FILTERING | FRAGMENT_STORAGE | MULTISAMPLED_SHADING | DEPTH_TEXTURE_AND_BUFFER_COPIES | WEBGPU_TEXTURE_FORMAT_SUPPORT | BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED | UNRESTRICTED_INDEX_BUFFER | FULL_DRAW_INDEX_UINT32 | DEPTH_BIAS_CLAMP | VIEW_FORMATS | UNRESTRICTED_EXTERNAL_TEXTURE_COPIES | SURFACE_VIEW_FORMATS | NONBLOCKING_QUERY_RESOLVE | SHADER_F16_IN_F32 | MSL2_1 | TEXTURE_COMPRESSION,
+        ),
+        limits: DownlevelLimits,
+        shader_model: Sm5,
+    }
+[2026-12-21T23:46:00Z INFO  ytm_rs::i18n] language: en-US
+[2026-12-21T23:46:00Z INFO  ytm_rs] wgpu: Apple iOS simulator GPU (Metal, driver  )
+[2026-12-21T23:46:00Z INFO  ytm_rs::ui] window [[0.0 0.0] - [560.0 1214.0]] is below the minimum size, which doesn't fit [[0.0 0.0] - [560.0 1214.0]]; maximizing
+[2026-12-21T23:46:01Z INFO  ytm_rs::innertube] visionOS: dQw4w9WgXcQ itag 251 (128 kbps)
+[2026-12-21T23:46:01Z INFO  ytm_rs::backend] stream dQw4w9WgXcQ: 3433755 bytes Opus from VisionOs
+[2026-12-21T23:46:01Z INFO  ytm_rs::audio] audio: output device Some("coreaudio:default") at 48000 Hz, 2 channels, f32
+[2026-12-21T23:46:01Z INFO  ytm_rs::audio] audio: loudness Some(0.97999954) dB, normalization gain 0.893
+[2026-12-21T23:46:01Z INFO  ytm_rs::ui::responses] most replayed dQw4w9WgXcQ: 214 s, peak Some(44.0)
+[2026-12-21T23:46:01Z INFO  ytm_rs::innertube] visionOS: dQw4w9WgXcQ itag 251 (128 kbps)
+[2026-12-21T23:46:02Z INFO  ytm_rs::backend] stream dQw4w9WgXcQ: 3433755 bytes Opus from VisionOs
+[2026-12-21T23:46:04Z INFO  ytm_rs::lyrics] lyrics cache: miss for dQw4w9WgXcQ
+[2026-12-21T23:46:04Z INFO  ytm_rs::lyrics] better lyrics: unclean answer: event: error data: {"message":"A Song or Artist wasn't provided and couldn't be inferred"}  
+[2026-12-21T23:46:04Z INFO  ytm_rs::lyrics] lyrics cache: not kept for dQw4w9WgXcQ, a lyrics source failed or the song's length is unknown
+[2026-12-21T23:46:04Z INFO  ytm_rs::ui::responses] lyrics: showing yt-lyrics (1/1); available: yt-lyrics; no lyrics from: bLyrics-richsynced, unison-richsynced, binimum-richsynced, unison-wordsynced, portato-richsynced, bLyrics-synced, unison-synced, binimum-synced, lrclib-synced, legato-synced, original-retimed, unison-plain, lrclib-plain
+[2026-12-21T23:46:44Z INFO  ytm_rs::innertube] visionOS: dQw4w9WgXcQ itag 251 (128 kbps)
+[2026-12-21T23:46:44Z INFO  ytm_rs::backend] stream dQw4w9WgXcQ: 3433755 bytes Opus from VisionOs
+io.github.trabiz0.aeri: 30419
