@@ -14,7 +14,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  BUILD_NUMBER: ${{ github.run_number }}
+  # Past the ones built by hand (0.5.0.40 on).
+  BUILD_NUMBER: 1${{ github.run_number }}
 
 jobs:
   ipa:

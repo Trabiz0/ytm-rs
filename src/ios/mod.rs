@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, extern_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, extern_class, msg_send};
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionOptionKey,
     AVAudioSessionInterruptionOptions, AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey, AVAudioSessionRouteChangeNotification,
@@ -25,6 +25,25 @@ extern_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "WKWebView"]
     struct WebView;
+);
+
+define_class!(
+    /// Keeps the sign-in sheet's links in the sheet. Without it iOS hands the way back to
+    /// music.youtube.com to the YouTube Music app where that's installed, and the sheet
+    /// never gets there.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "AeriSheetDelegate"]
+    struct SheetDelegate;
+
+    impl SheetDelegate {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide(&self, _web: &NSObject, _action: &NSObject, answer: &block2::DynBlock<dyn Fn(isize)>) {
+            // WKNavigationActionPolicyAllow (1), plus 2: WebKit's "allow, without trying an
+            // app link", which it has no public name for.
+            answer.call((1 + 2,));
+        }
+    }
 );
 
 /// Safari's on an iPhone: Google turns away browsers it takes for an app's own web view.
@@ -181,7 +200,7 @@ pub enum Look {
 
 thread_local! {
     /// The sign-in sheet that's up. Only the main thread's copy is ever used.
-    static SHEET: RefCell<Option<(Retained<UIViewController>, Retained<WebView>)>> = const { RefCell::new(None) };
+    static SHEET: RefCell<Option<(Retained<UIViewController>, Retained<WebView>, Retained<SheetDelegate>)>> = const { RefCell::new(None) };
 }
 
 /// Puts up a sheet with `url` in it; `tx` hears whether it could.
@@ -196,17 +215,20 @@ fn present(url: &str, mtm: MainThreadMarker) -> Result<(), String> {
     let root = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()).ok_or("the app has no window")?;
     let url = NSURL::URLWithString(&NSString::from_str(url)).ok_or("bad address")?;
     // SAFETY: main thread, as `mtm` proves; every object is one made here.
-    let (sheet, web) = unsafe {
+    let (sheet, web, delegate) = unsafe {
         let config = WKWebViewConfiguration::new(mtm);
         // Kept in memory only: each sign-in starts fresh, and nothing stays behind.
         config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
         let frame = root.view().map(|v| v.bounds()).unwrap_or_default();
         let web: Retained<WebView> = msg_send![WebView::alloc(mtm), initWithFrame: frame, configuration: &*config];
         let _: () = msg_send![&web, setCustomUserAgent: &*NSString::from_str(SAFARI_UA)];
+        // The view doesn't keep it alive: `SHEET` does.
+        let delegate: Retained<SheetDelegate> = msg_send![SheetDelegate::alloc(mtm), init];
+        let _: () = msg_send![&web, setNavigationDelegate: &*delegate];
         let _: Option<Retained<NSObject>> = msg_send![&web, loadRequest: &*NSURLRequest::requestWithURL(&url)];
         let sheet = UIViewController::new(mtm);
         sheet.setView(Some(&web));
-        (sheet, web)
+        (sheet, web, delegate)
     };
     sheet.setModalPresentationStyle(UIModalPresentationStyle::PageSheet);
     if let Some(p) = sheet.sheetPresentationController() {
@@ -214,7 +236,7 @@ fn present(url: &str, mtm: MainThreadMarker) -> Result<(), String> {
         p.setPrefersGrabberVisible(true);
     }
     root.presentViewController_animated_completion(&sheet, true, None);
-    SHEET.set(Some((sheet, web)));
+    SHEET.set(Some((sheet, web, delegate)));
     Ok(())
 }
 
@@ -222,7 +244,7 @@ fn present(url: &str, mtm: MainThreadMarker) -> Result<(), String> {
 pub fn look(home: &'static str, tx: Sender<Look>) {
     on_main(move |_| {
         SHEET.with_borrow(|s| {
-            let Some((_, web)) = s.as_ref().filter(|(sheet, _)| sheet.presentingViewController().is_some()) else {
+            let Some((_, web, _)) = s.as_ref().filter(|(sheet, _, _)| sheet.presentingViewController().is_some()) else {
                 let _ = tx.send(Look::Closed);
                 return;
             };
@@ -247,7 +269,7 @@ pub fn look(home: &'static str, tx: Sender<Look>) {
 
 pub fn close_sheet() {
     on_main(|_| {
-        if let Some((sheet, _)) = SHEET.take() {
+        if let Some((sheet, _, _)) = SHEET.take() {
             sheet.dismissViewControllerAnimated_completion(true, None);
         }
     });
