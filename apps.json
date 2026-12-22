@@ -17,6 +17,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.5.0.42",
+          "date": "2026-12-22T10:33:41Z",
+          "localizedDescription": "The queue now works like Spotify's: drag a song by its bars to move it, swipe left to remove it, and swipe right on any song to add it. Songs you add play first. Everything is about 20% bigger and the search bar is in the middle. To change either back: Settings, Appearance.",
+          "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.42.ipa",
+          "size": 17731407,
+          "sha256": "e9823ce5618b9ba7746bf255b5e1cdd71df6198f5c2ec78c249c19a3846c690f",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.5.0.41",
           "date": "2026-12-22T06:35:22Z",
           "localizedDescription": "Playlists and albums on a phone: the cover in the middle, the name under it, and the buttons in two rows. Previous, play and next are in the middle at the bottom. Scrolling is drawn in step with the screen, for a smoother 120 Hz.",
@@ -60,22 +69,13 @@
           "size": 19723465,
           "sha256": "b93073c25e1e6a94b2ed5cec5dd6067a574ddef9a03722fc31f411d597e9bc75",
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.5.0.19",
-          "date": "2026-12-21T18:43:09Z",
-          "localizedDescription": "The latest build of Aeri for iOS.",
-          "downloadURL": "https://github.com/Trabiz0/ytm-rs/releases/download/ios-0.5.0.19/Aeri.ipa",
-          "size": 19767311,
-          "sha256": "99664708b71559a871101d8a2de4b5253d82b95f5c5f961e37ee52d75777b819",
-          "minOSVersion": "16.0"
         }
       ],
-      "version": "0.5.0.41",
-      "versionDate": "2026-12-22T06:35:22Z",
-      "versionDescription": "Playlists and albums on a phone: the cover in the middle, the name under it, and the buttons in two rows. Previous, play and next are in the middle at the bottom. Scrolling is drawn in step with the screen, for a smoother 120 Hz.",
-      "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.41.ipa",
-      "size": 17617100
+      "version": "0.5.0.42",
+      "versionDate": "2026-12-22T10:33:41Z",
+      "versionDescription": "The queue now works like Spotify's: drag a song by its bars to move it, swipe left to remove it, and swipe right on any song to add it. Songs you add play first. Everything is about 20% bigger and the search bar is in the middle. To change either back: Settings, Appearance.",
+      "downloadURL": "https://raw.githubusercontent.com/Trabiz0/ytm-rs/ios-source/Aeri-0.5.0.42.ipa",
+      "size": 17731407
     }
   ],
   "news": []
