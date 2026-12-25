@@ -257,6 +257,12 @@ pub struct Sing<S> {
     out_step: f32,
 }
 
+impl<S> Sing<S> {
+    pub fn inner(&self) -> &S {
+        &self.inner
+    }
+}
+
 impl<S: rodio::Source> Sing<S> {
     /// `opened_at`: where `inner` was opened (and sought to); `skipped`: how much of it was
     /// already read past before playing (a crossfade's skipped silence).

@@ -14,9 +14,10 @@
 //! The mode lives in `<data dir>/proxy`; a custom URL can carry a password, so it's
 //! kept in the credential store.
 
+use std::net::IpAddr;
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -189,9 +190,91 @@ pub fn circuit() -> u32 {
 }
 
 /// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
-/// picks another exit: pooled connections would otherwise stay on the old one.
+/// picks another exit: pooled connections would otherwise stay on the old one. And on a
+/// phone, when those are likely dead (`Line`).
 pub fn http() -> reqwest::Client {
+    // Asked for before `keep_up` has come round again: the app has just been woken.
+    if crate::ui::phone::here() && LINE.lock().unwrap().as_ref().is_none_or(|l| l.gap(SystemTime::now()) > 2 * BEAT) {
+        look();
+    }
     shared(|s| s.client.clone())
+}
+
+/// What the open connections hang on. A phone cuts them without a word: when it suspends the
+/// app, and when it goes from Wi-Fi to mobile data. The next request over one gets no answer
+/// until it's given up on, many seconds later, and a song to play waits for that.
+struct Line {
+    /// When the app was last seen running. (By the clock on the wall: the other one stands
+    /// still while a phone sleeps.)
+    seen: SystemTime,
+    /// The addresses it goes out from; none without a network.
+    from: [Option<IpAddr>; 2],
+}
+
+/// How often that's looked at, and how long the app has to have been suspended for its
+/// connections to count as cut.
+const BEAT: Duration = Duration::from_secs(2);
+const AWAY: Duration = Duration::from_secs(15);
+
+static LINE: Mutex<Option<Line>> = Mutex::new(None);
+static CUT: LazyLock<tokio::sync::watch::Sender<u32>> = LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+impl Line {
+    fn now() -> Self {
+        // (Connecting such a socket sends nothing: it only says which way it would go.)
+        let from = |any: &str, there: &str| {
+            let socket = std::net::UdpSocket::bind(any).ok()?;
+            socket.connect(there).ok()?;
+            Some(socket.local_addr().ok()?.ip())
+        };
+        Self { seen: SystemTime::now(), from: [from("0.0.0.0:0", "8.8.8.8:443"), from("[::]:0", "[2001:4860:4860::8888]:443")] }
+    }
+
+    /// How long ago that was. (A clock that was set back says nothing.)
+    fn gap(&self, now: SystemTime) -> Duration {
+        now.duration_since(self.seen).unwrap_or_default()
+    }
+
+    /// Whether what was connected then is likely dead now.
+    fn cut(&self, now: &Self) -> bool {
+        let moved = |i: usize| self.from[i].is_some() && now.from[i].is_some() && self.from[i] != now.from[i];
+        self.gap(now.seen) > AWAY || moved(0) || moved(1)
+    }
+}
+
+/// Has `http` give out a client with no connections yet if those there are likely dead, and
+/// tells whoever waits for an answer over one (`cut`).
+fn look() {
+    let mut line = LINE.lock().unwrap();
+    let mut now = Line::now();
+    if let Some(then) = line.as_ref() {
+        let cut = then.cut(&now);
+        // Offline for a moment, it may come back as it was.
+        for (now, then) in now.from.iter_mut().zip(then.from) {
+            *now = now.or(then);
+        }
+        if cut {
+            log::info!("network: the app was away, or is on another one: new connections");
+            let fresh = Shared::new(circuit());
+            *HTTP.write().unwrap() = Some(fresh);
+            CUT.send_modify(|n| *n += 1);
+        }
+    }
+    *line = Some(now);
+}
+
+/// Looks after the connections for as long as the app runs, on a phone.
+pub async fn keep_up() {
+    while crate::ui::phone::here() {
+        look();
+        tokio::time::sleep(BEAT).await;
+    }
+}
+
+/// Changes when what's asked for over a connection made until now gets no answer any more:
+/// it's better asked again (`http`).
+pub fn cut() -> tokio::sync::watch::Receiver<u32> {
+    CUT.subscribe()
 }
 
 fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
@@ -699,6 +782,24 @@ mod tests {
         let e = http.get("http://music.youtube.test/").send().await.unwrap_err();
         let chain = format!("{:?}", anyhow::Error::new(e));
         assert!(chain.contains("looked up"), "{chain}");
+    }
+
+    /// A phone's connections are dead after it had the app suspended for a while, or went on to
+    /// another network; not after a moment, nor for being offline.
+    #[test]
+    fn connections_a_phone_cut_are_known() {
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let ip = |s: &str| Some(s.parse::<IpAddr>().unwrap());
+        let line = |secs: u64, v4, v6| Line { seen: t0 + Duration::from_secs(secs), from: [v4, v6] };
+        let wifi = line(0, ip("192.168.1.20"), ip("2001:db8::1"));
+        assert!(!wifi.cut(&line(2, ip("192.168.1.20"), ip("2001:db8::1"))));
+        assert!(!wifi.cut(&line(14, ip("192.168.1.20"), None)));
+        assert!(!wifi.cut(&line(4, None, None)));
+        assert!(wifi.cut(&line(16, ip("192.168.1.20"), ip("2001:db8::1"))));
+        assert!(wifi.cut(&line(2, ip("10.44.0.3"), ip("2001:db8::1"))));
+        assert!(wifi.cut(&line(2, ip("192.168.1.20"), ip("2001:db8::2"))));
+        // The clock set back meanwhile.
+        assert!(!line(100, ip("10.0.0.2"), None).cut(&line(0, ip("10.0.0.2"), None)));
     }
 
     #[test]

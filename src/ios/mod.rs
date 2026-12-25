@@ -53,20 +53,29 @@ define_class!(
 const SAFARI_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
 /// Music, not a sound effect: it plays with the ring switch on silent, with the screen
-/// locked and in the background (with `UIBackgroundModes` in Info.plist). Before the
-/// audio engine opens its output.
-pub fn init_audio() {
+/// locked and in the background (with `UIBackgroundModes` in Info.plist). Each time the
+/// audio engine opens its output, on its thread: iOS can take its time over it, and the
+/// main thread isn't to stand still meanwhile.
+pub fn activate_audio() {
     // SAFETY: plain calls on the shared session; the category is a constant of the framework.
     unsafe {
         let session = AVAudioSession::sharedInstance();
         let Some(playback) = AVAudioSessionCategoryPlayback else { return };
-        if let Err(e) = session.setCategory_error(playback) {
+        if *session.category() != *playback
+            && let Err(e) = session.setCategory_error(playback)
+        {
             log::warn!("audio session: couldn't set the category: {e}");
         }
         if let Err(e) = session.setActive_error(true) {
             log::warn!("audio session: couldn't activate: {e}");
         }
     }
+}
+
+/// This thread's work is waited for by whoever listens: ahead of what's done in the background.
+pub fn soon() {
+    // SAFETY: only sets the calling thread's own priority.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0) };
 }
 
 /// The number a notification has under `key`.
@@ -89,16 +98,13 @@ pub fn watch_audio(audio: crate::audio::AudioHandle) {
             was_playing.store(a.status.playing.load(Ordering::Relaxed), Ordering::Relaxed);
             log::info!("audio: interrupted");
             a.send(AudioCmd::Pause);
+            // It stays stopped, and iOS doesn't always say when that's over (never after the
+            // app was suspended).
+            a.send(AudioCmd::OutputStopped);
             return;
         }
         let resume = AVAudioSessionInterruptionOptions(number(n, options).unwrap_or(0)).contains(AVAudioSessionInterruptionOptions::ShouldResume);
         log::info!("audio: interruption over, to resume: {resume}");
-        // SAFETY: a plain call on the shared session.
-        if let Err(e) = unsafe { AVAudioSession::sharedInstance().setActive_error(true) } {
-            log::warn!("audio session: couldn't activate: {e}");
-        }
-        // iOS stopped the output, and it only starts again by itself where it's to resume.
-        a.send(AudioCmd::DeviceLost);
         if was_playing.swap(false, Ordering::Relaxed) && resume {
             a.send(AudioCmd::Resume);
         }

@@ -105,10 +105,20 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
         }
         d
     });
+    let usual = eframe::egui_wgpu::WgpuConfiguration::default().on_surface_status;
     eframe::egui_wgpu::WgpuConfiguration {
         surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
-        ..Default::default()
+        // On iOS a frame can find no picture to draw in (just back from another app): egui
+        // would leave it at that, with nothing to draw the next one. Set up again, and it asks
+        // for one.
+        on_surface_status: std::sync::Arc::new(move |status| match status {
+            wgpu::CurrentSurfaceTexture::Timeout if cfg!(target_os = "ios") => {
+                log::warn!("no picture to draw in for a while, starting over");
+                eframe::egui_wgpu::SurfaceErrorAction::Reconfigure
+            }
+            other => usual(other),
+        }),
     }
 }
 

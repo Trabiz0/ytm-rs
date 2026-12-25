@@ -244,6 +244,12 @@ pub struct Tempo<S> {
     out_pos: usize,
 }
 
+impl<S> Tempo<S> {
+    pub fn inner(&self) -> &S {
+        &self.inner
+    }
+}
+
 impl<S: rodio::Source> Tempo<S> {
     /// `inner` starts `at` into the song; `pos` follows where it's up to.
     pub fn new(inner: S, speed: Arc<Speed>, at: Duration, pos: Arc<AtomicU64>) -> Self {

@@ -320,7 +320,7 @@ impl QueueSheet {
             queue: &app.queue,
             now,
             playing: app.playing(),
-            loading: app.buffering,
+            loading: app.loading(),
             green,
             fill,
             liked: &app.liked,

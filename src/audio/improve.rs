@@ -23,6 +23,9 @@ mod align;
 pub struct Better {
     pub generation: u64,
     pub shared: Arc<Shared>,
+    /// What plays stops partway (its download was refused): any stream of the song that goes
+    /// on past that is better.
+    pub mends: bool,
     /// Whether it's still to be used: not once its source is switched off, say.
     pub wanted: Box<dyn Fn() -> bool + Send>,
     /// Told once the song plays from it.
@@ -164,7 +167,7 @@ impl Improving {
         let new = Duration::from_millis(i.better.shared.length_ms());
         let why = match (playing.shared, playing.length) {
             _ if i.better.generation != playing.generation => "another song plays",
-            (Some(now), _) if !gains(now, &i.better.shared) => "it's no better than what plays",
+            (Some(now), _) if !i.better.mends && !gains(now, &i.better.shared) => "it's no better than what plays",
             (Some(_), Some(now)) if now.abs_diff(new) <= LENGTHS => return Some(i),
             _ => "it doesn't run as long as what plays",
         };
@@ -454,7 +457,7 @@ mod tests {
     }
 
     fn better(shared: &Arc<Shared>) -> Better {
-        Better { generation: 1, shared: shared.clone(), wanted: Box::new(|| true), taken: Box::new(|| {}), declined: Box::new(|s| s.cancel()) }
+        Better { generation: 1, shared: shared.clone(), mends: false, wanted: Box::new(|| true), taken: Box::new(|| {}), declined: Box::new(|s| s.cancel()) }
     }
 
     /// The song that plays, from YouTube.
@@ -594,7 +597,7 @@ mod tests {
                         let shown = now.song_ms.load(Ordering::Relaxed) as f64 / 1000.0 + late;
                         assert!((ms.load(Ordering::Relaxed) as f64 / 1000.0 - shown).abs() <= 0.0015, "{late}: {} for {shown}", ms.load(Ordering::Relaxed));
                         new_ms = Some((ms, out.len()));
-                        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &gain, &now.status, *song, Some(FADE_MS), Some(now.shared.clone()));
+                        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &gain, &now.status, *song, None, Some(FADE_MS), Some(now.shared.clone()));
                         assert_eq!(new.loudness(), Some(-4.0));
                     }
                 }

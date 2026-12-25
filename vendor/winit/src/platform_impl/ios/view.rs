@@ -6,7 +6,7 @@ use objc2::encode::{Encode, Encoding};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_foundation::{
-    CGFloat, CGPoint, CGRect, MainThreadMarker, NSObject, NSProcessInfo, NSSet, NSString,
+    CGFloat, CGPoint, CGRect, MainThreadMarker, NSArray, NSObject, NSProcessInfo, NSSet, NSString,
 };
 use objc2_ui_kit::{
     UIApplication, UIApplicationState, UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
@@ -449,6 +449,22 @@ impl WinitView {
     fn redraw(&self) {
         let mtm = MainThreadMarker::new().unwrap();
         let window = self.window().unwrap();
+        // iOS says when the app is back on the screen, but only to the windows it lists right
+        // then. One that missed it would stay hidden to whoever draws in it: a picture that
+        // doesn't move, for good.
+        let app = UIApplication::sharedApplication(mtm);
+        // SAFETY: a plain getter, on the main thread.
+        let hidden = unsafe { app.applicationState() } == UIApplicationState::Background;
+        if !hidden && app_state::take_occluded() {
+            app_state::handle_nonuser_event(
+                mtm,
+                EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id: RootWindowId(window.id()),
+                    event: WindowEvent::Occluded(false),
+                }),
+            );
+        }
+        self.never_stuck();
         // Frames in a row are something moving: a scroll gliding on, an animation.
         let now = uptime();
         if now - self.ivars().last_draw.replace(now) < 0.025 {
@@ -465,6 +481,26 @@ impl WinitView {
         );
         crate::platform::ios::set_frame_shown(None);
         self.ivars().pace.borrow_mut().end(uptime());
+    }
+
+    /// Lets a frame that iOS has no picture to give for be given up on, after a second. wgpu
+    /// has it wait for one however long it takes (each time it sets the layer up), and coming
+    /// back to the app while it waits, none comes: the app would never move again.
+    fn never_stuck(&self) {
+        // SAFETY: plain getters and a setter of `CAMetalLayer`'s, on the main thread. The
+        // layer drawn in is the view's own, or one wgpu put in it.
+        unsafe {
+            let layer: Retained<NSObject> = msg_send_id![self, layer];
+            let inside: Option<Retained<NSArray<NSObject>>> = msg_send_id![&layer, sublayers];
+            let metal = class!(CAMetalLayer);
+            let all = inside.iter().flat_map(|l| l.iter()).chain(std::iter::once(&*layer));
+            for l in all {
+                let is: bool = msg_send![l, isKindOfClass: metal];
+                if is {
+                    let _: () = msg_send![l, setAllowsNextDrawableTimeout: true];
+                }
+            }
+        }
     }
 
     /// Holds a 120 Hz screen at its full rate for the next half second, and draws in step

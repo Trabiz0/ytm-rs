@@ -484,7 +484,7 @@ pub fn copy_text(l: &Lyrics) -> String {
 // ------------------------------------------------------------------- API client
 
 pub struct Client {
-    http: reqwest::Client,
+    http: fn() -> reqwest::Client,
     jwt_file: PathBuf,
     webview_profile: PathBuf,
     jwt: tokio::sync::Mutex<Option<String>>,
@@ -525,7 +525,7 @@ pub struct Query<'a> {
 }
 
 impl Client {
-    pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
+    pub fn new(http: fn() -> reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
         let cached = std::fs::read_to_string(&jwt_file).ok().filter(|t| jwt_seconds_left(t) > 3600);
         let disk = std::sync::Arc::new(crate::lyrics_cache::DiskCache::new(
@@ -781,7 +781,7 @@ impl Client {
             return Ok(None);
         }
         let next = if direct { "asking the API directly" } else { "no direct fallback" };
-        let sent = self.http.post(format!("{base}v2/lyrics")).header(reqwest::header::USER_AGENT, USER_AGENT).form(form).timeout(Duration::from_secs(20)).send().await;
+        let sent = (self.http)().post(format!("{base}v2/lyrics")).header(reqwest::header::USER_AGENT, USER_AGENT).form(form).timeout(Duration::from_secs(20)).send().await;
         let resp = match sent {
             Ok(r) => r,
             Err(e) => {
@@ -820,7 +820,7 @@ impl Client {
         for attempt in 0..2 {
             let mut form = form.to_vec();
             form.push(("token", jwt.clone()));
-            let resp = self.http.post(format!("{API}v2/lyrics")).header(reqwest::header::USER_AGENT, USER_AGENT).form(&form).timeout(Duration::from_secs(20)).send().await?;
+            let resp = (self.http)().post(format!("{API}v2/lyrics")).header(reqwest::header::USER_AGENT, USER_AGENT).form(&form).timeout(Duration::from_secs(20)).send().await?;
             if resp.status() == reqwest::StatusCode::FORBIDDEN && attempt == 0 {
                 jwt = self.token(true).await?;
                 continue;
@@ -840,7 +840,7 @@ impl Client {
         // Searched by the title before its translation: "孤勇者 - Warrior of the Darkness"
         // finds nothing.
         let query = format!("{} {}", title_before_translation(q.bare_song).as_deref().unwrap_or(q.bare_song), q.main_artist);
-        let get = |path: &str| self.http.get(format!("{NETEASE}{path}")).header(reqwest::header::REFERER, NETEASE)
+        let get = |path: &str| (self.http)().get(format!("{NETEASE}{path}")).header(reqwest::header::REFERER, NETEASE)
             .header(reqwest::header::USER_AGENT, "Mozilla/5.0").timeout(Duration::from_secs(4));
         // `cloudsearch` lists artists' and songs' other names too ("Jay Chou" for 周杰伦).
         let found: Value = get("/api/cloudsearch/pc").query(&[("s", query.as_str()), ("type", "1"), ("limit", "10")])
@@ -881,7 +881,7 @@ impl Client {
         if let Some(a) = q.album {
             params.push(("album", a.to_owned()));
         }
-        let resp = self.http.get(UNISON_API).query(&params).timeout(Duration::from_secs(10)).send().await?;
+        let resp = (self.http)().get(UNISON_API).query(&params).timeout(Duration::from_secs(10)).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(vec![]);
         }
@@ -907,7 +907,7 @@ impl Client {
         if let Some(a) = album.filter(|a| !a.is_empty()) {
             params.push(("album_name", a));
         }
-        Ok(self.http
+        Ok((self.http)()
             .get(LRCLIB_SEARCH)
             .query(&params)
             // LRCLib asks clients to say who they are.
@@ -940,8 +940,7 @@ impl Client {
         // A failed token exchange is a failed challenge like any webview error; without
         // stamping the backoff here, every song re-ran the whole popup.
         let jwt = async {
-            let resp: Value = self
-                .http
+            let resp: Value = (self.http)()
                 .post(format!("{API}verify-turnstile"))
                 .json(&serde_json::json!({ "token": turnstile }))
                 .timeout(Duration::from_secs(15))
@@ -2423,7 +2422,7 @@ mod incomplete_tests {
     fn a_partial_answer_is_not_kept_for_replays() {
         use super::{parse_plain, Client, Lyrics, Provider};
         let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
-        let client = Client::new(reqwest::Client::new(), &dir);
+        let client = Client::new(reqwest::Client::new, &dir);
         let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
         let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
         client.remember("partial", false, &LyricsSet { sources: sources.clone(), incomplete: true });

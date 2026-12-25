@@ -42,13 +42,13 @@ const TTL: u64 = 28 * 24 * 60 * 60;
 const SWEEP_EVERY: u32 = 25;
 
 pub struct Client {
-    http: reqwest::Client,
+    http: fn() -> reqwest::Client,
     dir: PathBuf,
     writes: AtomicU32,
 }
 
 impl Client {
-    pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
+    pub fn new(http: fn() -> reqwest::Client, data_dir: &Path) -> Self {
         let dir = data_dir.join("translations");
         let startup = dir.clone();
         std::thread::spawn(move || sweep(&startup, SystemTime::now(), CAP));
@@ -171,7 +171,7 @@ impl Client {
         if let Some(l) = lang {
             body["from"] = l.into();
         }
-        let v: Value = self.http.post(UNISON_TRANSLATE).json(&body).timeout(Duration::from_secs(15)).send().await?.error_for_status()?.json().await?;
+        let v: Value = (self.http)().post(UNISON_TRANSLATE).json(&body).timeout(Duration::from_secs(15)).send().await?.error_for_status()?.json().await?;
         let rows = v["lines"].as_array().ok_or_else(|| anyhow::anyhow!("{}", v["error"].as_str().unwrap_or("no lines")))?;
         anyhow::ensure!(rows.len() == lines.len(), "unison answered {} lines for {}", rows.len(), lines.len());
         Ok(rows
@@ -189,7 +189,7 @@ impl Client {
         for (url, client) in ENDPOINTS {
             let mut q = vec![("client", client)];
             q.extend_from_slice(query);
-            let resp = self.http.post(url).query(&q).form(&[("q", text)]).timeout(Duration::from_secs(15)).send().await?;
+            let resp = (self.http)().post(url).query(&q).form(&[("q", text)]).timeout(Duration::from_secs(15)).send().await?;
             match resp.error_for_status() {
                 Ok(r) => return Ok(r.json().await?),
                 Err(e) => last = Some(e),
@@ -335,7 +335,7 @@ mod tests {
     fn client(name: &str) -> Client {
         let dir = std::env::temp_dir().join(format!("ytm-rs-translations-test-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
-        Client { http: reqwest::Client::new(), dir, writes: AtomicU32::new(0) }
+        Client { http: reqwest::Client::new, dir, writes: AtomicU32::new(0) }
     }
 
     fn extras(lines: &[String]) -> Extras {

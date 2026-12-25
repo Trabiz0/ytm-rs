@@ -330,6 +330,12 @@ impl App {
         self.audio.status.playing.load(Ordering::Relaxed)
     }
 
+    /// Whether the song is on its way: asked for and not playing yet, or holding till more of
+    /// it is here (`AudioStatus::stalled`).
+    pub(super) fn loading(&self) -> bool {
+        self.buffering || (self.playing() && self.audio.status.stalled())
+    }
+
     /// Ask for the album of the song starting when its listing named none: a card's text
     /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
     /// animated cover all go by it. Once a play; not a video, which has no album.

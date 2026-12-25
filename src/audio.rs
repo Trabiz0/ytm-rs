@@ -17,6 +17,7 @@ use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
 
+pub mod ahead;
 pub mod eq;
 mod improve;
 pub mod limiter;
@@ -60,6 +61,10 @@ pub enum AudioCmd {
     /// The output device failed (unplugged, headphones disconnected): sent by the
     /// device's error callback so the audio thread reopens one.
     DeviceLost,
+    /// The system stopped the output, which won't start again by itself (iOS: for a call,
+    /// or while the app was suspended): it's let go, and what plays next opens it afresh.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    OutputStopped,
     /// Play there: a sound card whenever it's connected (Windows' default otherwise), or
     /// network speakers whenever they're found.
     SetDestination(Destination),
@@ -122,6 +127,10 @@ pub struct AudioStatus {
     sampled_at: AtomicU64,
     pub duration_ms: AtomicU64,
     pub playing: AtomicBool,
+    /// The song holds where it is, silent: more of it is on its way (`ahead`).
+    stalled: AtomicBool,
+    /// Frames the output device has taken (it says nothing when iOS stops it: `Pulse`).
+    pulls: Arc<AtomicU64>,
     /// Generation the UI most recently asked for; the engine ignores older decoders.
     pub wanted_gen: AtomicU64,
     /// Generation of the gapless next track currently staged by the UI (0 = none).
@@ -230,11 +239,16 @@ impl AudioStatus {
     /// the engine's 100 ms updates.
     pub fn position_smooth(&self) -> Duration {
         let pos = self.position_ms.load(Ordering::Relaxed);
-        if !self.playing.load(Ordering::Relaxed) {
+        if !self.playing.load(Ordering::Relaxed) || self.stalled() {
             return Duration::from_millis(pos);
         }
         let age = now_ms().saturating_sub(self.sampled_at.load(Ordering::Relaxed)).min(250);
         Duration::from_millis(pos + (age as f32 * self.speed()) as u64)
+    }
+
+    /// Whether the playing song waits for more of itself to come.
+    pub fn stalled(&self) -> bool {
+        self.stalled.load(Ordering::Relaxed)
     }
 
     pub fn duration(&self) -> Option<Duration> {
@@ -520,6 +534,35 @@ struct Meter<S> {
     tail: Option<SeekTail>,
     /// Which channel of its frame the next sample out is.
     phase: usize,
+    hold: Option<Hold>,
+}
+
+/// How long a song takes to go quiet before it holds, and to come back.
+const HOLD_FADE_MS: u32 = 20;
+
+/// Has a song decoded ahead (`ahead`) hold where it is, silent, while what's decoded of it
+/// has all but run out: going on until there's nothing would play it in bits.
+struct Hold {
+    feed: Arc<ahead::Feed>,
+    on: bool,
+    /// How many times it has.
+    times: u32,
+    /// How far it's turned up, and by how much more each frame.
+    gain: f32,
+    step: f32,
+}
+
+impl Hold {
+    /// Once a frame.
+    fn step(&mut self) {
+        let on = if self.on { !self.feed.enough(self.times) } else { self.feed.low() };
+        if on != self.on {
+            self.on = on;
+            self.times += u32::from(on);
+            self.feed.hold(on);
+        }
+        self.gain = (self.gain + if on { -self.step } else { self.step }).clamp(0.0, 1.0);
+    }
 }
 
 impl<S: rodio::Source> Meter<S> {
@@ -533,7 +576,7 @@ impl<S: rodio::Source> Meter<S> {
         let mut m = Self {
             inner, status, norm: Arc::new(AtomicU32::new(1f32.to_bits())), cur_norm: 1.0, norm_alpha: 1.0,
             fade_out, seen_out: 0, ramp: None, bass, bass_alpha, gate: None, aborted: false,
-            pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None, tail: None, phase: 0,
+            pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None, tail: None, phase: 0, hold: None,
         };
         m.pause_step = 1.0 / m.samples(PAUSE_FADE_MS) as f32;
         m.instant_step = 1.0 / m.samples(INSTANT_FADE_MS) as f32;
@@ -551,6 +594,13 @@ impl<S: rodio::Source> Meter<S> {
     fn with_norm(mut self, norm: Arc<AtomicU32>) -> Self {
         self.cur_norm = f32::from_bits(norm.load(Ordering::Relaxed));
         self.norm = norm;
+        self
+    }
+
+    /// `feed`: of `inner`'s decoder, if it's decoded ahead.
+    fn with_feed(mut self, feed: Option<Arc<ahead::Feed>>) -> Self {
+        let step = 1.0 / self.samples(HOLD_FADE_MS) as f32 * f32::from(self.inner.channels().get());
+        self.hold = feed.map(|feed| Hold { feed, on: false, times: 0, gain: 1.0, step });
         self
     }
 
@@ -625,7 +675,12 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         if self.seen_out == 0 {
             self.status.active_norm.store(self.cur_norm.to_bits(), Ordering::Relaxed);
         }
-        let mut s = self.raw()? * self.cur_norm;
+        if self.phase == 0 && let Some(hold) = &mut self.hold {
+            hold.step();
+        }
+        let held = self.hold.as_ref().map_or(1.0, |h| h.gain);
+        // (Silent, it reads nothing, and so stays where it is.)
+        let mut s = if held > 0.0 { self.raw()? * self.cur_norm * held } else { 0.0 };
         if let Some(ramp) = &mut self.ramp {
             let gain = ramp.gains();
             let mut bass = 0.0;
@@ -877,7 +932,7 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
         if seekable {
             rodio::Source::try_seek(&mut d, pos).map_err(|e| e.to_string())?;
         }
-        Ok((d, pos))
+        Ok((ahead::ready(d, &shared, pos, ahead::SEEK), pos))
     });
     match res {
         Ok((decoder, pos)) => {
@@ -1004,6 +1059,7 @@ struct Queued {
     started: Arc<AtomicBool>,
     /// Its decoder's sample rate.
     rate: u32,
+    feed: Option<Arc<ahead::Feed>>,
 }
 
 /// How far before a song ends to open and queue the next song's decoder for gapless playback.
@@ -1508,6 +1564,10 @@ impl Output {
         self.close();
         self.device = None;
         status.remote_gone();
+        // iOS takes the session away for a call, or while the app is suspended. Without it
+        // the output opens, and plays nothing.
+        #[cfg(target_os = "ios")]
+        crate::ios::activate_audio();
         let report = self.reporter(tx);
         let Some(device) = target(card(&self.destination)) else {
             return false;
@@ -1634,9 +1694,9 @@ fn clear(player: &mut Player, output: &Output) {
 /// Puts `song`, the playing song at another spot (a seek's new decoder), in place of what
 /// `player` has. `fade_ms`: the old spot is still going out, so it crossfades into the new
 /// one over that. `old_shared`: the stream the old one played from, where that's another
-/// (`Better`), which then stops.
+/// (`Better`), which then stops. `feed`: of `song`'s decoder, if it's decoded ahead.
 #[allow(clippy::too_many_arguments)]
-fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, fade_ms: Option<u32>, old_shared: Option<Arc<Shared>>) {
+fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, feed: Option<Arc<ahead::Feed>>, fade_ms: Option<u32>, old_shared: Option<Arc<Shared>>) {
     let paused = player.is_paused();
     let fade = fade_ms.filter(|_| !paused);
     // The song in before the mixer gets it: the mixer takes the format it starts with.
@@ -1646,7 +1706,7 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         fresh.pause();
     }
     let old_out = std::mem::replace(fade_out, Arc::new(AtomicU32::new(0)));
-    fresh.append(Meter::new(song, status.clone(), fade.unwrap_or(0), fade_out.clone()).with_norm(norm.clone()));
+    fresh.append(Meter::new(song, status.clone(), fade.unwrap_or(0), fade_out.clone()).with_norm(norm.clone()).with_feed(feed));
     let old = std::mem::replace(player, fresh);
     mixer.add(out);
     if let Some(ms) = fade {
@@ -1692,6 +1752,10 @@ fn stream_ended(kind: rodio::cpal::ErrorKind) -> bool {
         // The default output changed and the stream moved to the new one by itself (macOS):
         // `default_changed` sees the new default and opens it.
         K::DeviceChanged => false,
+        // What iOS calls any change of the route's settings, which it plays on through (and
+        // where it doesn't, `Pulse` notices): opened again for each, a song starting up as
+        // headphones connect came in bits.
+        K::StreamInvalidated if cfg!(target_os = "ios") => false,
         // The device is gone, or the stream has to be built again (the default output or
         // the sample rate changed): nothing more plays on this one.
         K::DeviceNotAvailable | K::StreamInvalidated => true,
@@ -1987,6 +2051,7 @@ struct Bridge {
     stereo: Option<stereo::Stereo>,
     /// Last, after the volume, so it only acts on what would really clip.
     limiter: limiter::Limiter,
+    pulls: Arc<AtomicU64>,
 }
 
 impl Bridge {
@@ -1997,7 +2062,7 @@ impl Bridge {
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
         let stereo = stereo.then(|| stereo::Stereo::new(status.stereo.clone(), rate));
         let limiter = limiter::Limiter::new(status.limit.clone(), rate, channels);
-        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter }
+        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter, pulls: status.pulls.clone() }
     }
 }
 
@@ -2007,6 +2072,7 @@ impl Iterator for Bridge {
         let channel = self.at;
         self.at = (self.at + 1) % self.frame.len();
         if channel == 0 {
+            self.pulls.fetch_add(1, Ordering::Relaxed);
             for (c, s) in self.frame.iter_mut().enumerate() {
                 *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);
             }
@@ -2049,6 +2115,41 @@ impl Drop for Bridge {
         if let Some(source) = self.inner.take() {
             *self.slot.lock().unwrap() = Some(source);
         }
+    }
+}
+
+/// Whether the output takes what's played: iOS stops it at times without a word (the app
+/// was suspended, its audio services started over), and it stays silent until it's opened
+/// again.
+#[derive(Default)]
+struct Pulse {
+    pulls: u64,
+    since: Option<Instant>,
+    opened: Option<Instant>,
+}
+
+impl Pulse {
+    /// How long nothing's taken before that counts as stopped, and how often it's opened
+    /// again for that: headphones can take a moment to start.
+    const STOPPED: Duration = Duration::from_millis(1500);
+    const AGAIN: Duration = Duration::from_secs(4);
+
+    /// `pulls`: how much the output has taken so far, while a song plays (None: none does).
+    /// Whether it's to be opened again.
+    fn stopped(&mut self, pulls: Option<u64>, now: Instant) -> bool {
+        let Some(pulls) = pulls else {
+            self.since = None;
+            return false;
+        };
+        if self.since.is_none() || pulls != self.pulls {
+            (self.pulls, self.since) = (pulls, Some(now));
+            return false;
+        }
+        let stopped = self.since.is_some_and(|t| now - t >= Self::STOPPED) && self.opened.is_none_or(|t| now - t >= Self::AGAIN);
+        if stopped {
+            self.opened = Some(now);
+        }
+        stopped
     }
 }
 
@@ -2113,6 +2214,9 @@ fn run(
     // Generation of the source currently in the player (0 = nothing loaded).
     let mut current: u64 = 0;
     let mut shared: Option<Arc<Shared>> = None;
+    // Its decoder's, where that's ahead of it.
+    let mut feed: Option<Arc<ahead::Feed>> = None;
+    let mut pulse = Pulse::default();
     // Where the playing song is up to, on its own clock (see `Tempo`).
     let mut song_ms = Arc::new(AtomicU64::new(0));
     // Earliest position in this track or after its latest seek.
@@ -2272,9 +2376,12 @@ fn run(
                 position_start = at + lead;
                 // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
+                feed = decoder.feed();
                 // Sing: started on the song's vocals from where it opened, the skipped lead included.
                 let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
-                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                let song = tempo(decoder, position_start, &song_ms);
+                feed.iter().for_each(|f| f.go_live());
+                player.append(Meter::new(song, status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()).with_feed(feed.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -2327,9 +2434,11 @@ fn run(
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
                 let rate = rodio::Source::sample_rate(&*next_tempo).get();
-                player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
+                let next_feed = next_tempo.inner().inner().feed();
+                next_feed.iter().for_each(|f| f.go_live());
+                player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_feed(next_feed.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
-                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started, rate });
+                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started, rate, feed: next_feed });
             }
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
@@ -2361,6 +2470,7 @@ fn run(
                 current = q.generation;
                 seek_done = seek_seq;
                 fade_out = q.fade_out;
+                feed = q.feed;
                 song_ms = q.song_ms;
                 position_start = Duration::ZERO;
                 norm = q.norm;
@@ -2403,12 +2513,18 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
+                feed = decoder.feed();
                 let song = tempo(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), at, &song_ms);
+                feed.iter().for_each(|f| f.go_live());
                 if casting {
                     output.flush();
                 }
                 let heard = output.pulled();
-                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard.then_some(SEEK_FADE_MS), None);
+                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, feed.clone(), heard.then_some(SEEK_FADE_MS), None);
+                // The next seek needs a decoder of its own again (`in_place`).
+                if feed.is_some() && let Some(s) = &shared {
+                    prepared_seek = start_prepared_seek(s, false);
+                }
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
                 wake();
@@ -2460,6 +2576,7 @@ fn run(
                 let gain = Arc::new(AtomicU32::new(norm_gain(&status, Some(&s)).to_bits()));
                 let p = Player::connect_new(&output.mixer);
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
+                decoder.feed().iter().for_each(|f| f.go_live());
                 p.append(PreviewSource::new(decoder, stop.clone(), gain.clone()));
                 p.play();
                 log::info!("audio: hook preview {seq}");
@@ -2669,7 +2786,8 @@ fn run(
                 // podcast feed's file, or one of the user's sources', not all in memory: its
                 // seek reads at the new spot, which would wait on the download inside the
                 // device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
+                // Nor can what's decoded ahead of where it plays be sought in.
+                let in_place = seekable && feed.is_none() && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     seek_done = seek_seq;
@@ -2714,6 +2832,14 @@ fn run(
                 }
                 if !output.is_open() && output.open(tx.clone(), &status) {
                     idle_since = idle_since.map(|_| Instant::now());
+                }
+            }
+            Ok(AudioCmd::OutputStopped) => {
+                if output.sink.is_some() {
+                    log::info!("audio: the system stopped the output, letting go of it");
+                    drop_previews(&mut preview, &mut leaving, &status);
+                    output.close();
+                    output.device = None;
                 }
             }
             Ok(AudioCmd::DeviceLost) => {
@@ -2894,6 +3020,12 @@ fn run(
         {
             output.open(tx.clone(), &status);
         }
+        // Or the device there is has stopped without a word.
+        let taken = ((current != 0 || !fading.is_empty()) && !player.is_paused() && output.sink.is_some()).then(|| status.pulls.load(Ordering::Relaxed));
+        if pulse.stopped(taken, Instant::now()) {
+            log::warn!("audio: the output device takes nothing, opening it again");
+            output.open(tx.clone(), &status);
+        }
         // A speaker that held a pause gone (let go after a while, or another device picked):
         // what it held is lost, so playing again goes back to what it last played.
         if held && !output.pauses() {
@@ -2968,7 +3100,8 @@ fn run(
                     // The position is the new file's from here (`improve`): a step by how
                     // far apart the two are, not time listened.
                     listened_at = Some((current, song_pos(&song_ms)));
-                    put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, *song, Some(improve::FADE_MS), old);
+                    feed = None;
+                    put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, *song, None, Some(improve::FADE_MS), old);
                     seekable = true;
                     prepared_seek = Prepared::default();
                     status.duration_ms.store(new.length_ms(), Ordering::Relaxed);
@@ -2979,6 +3112,12 @@ fn run(
                     wake();
                 }
             }
+        }
+        feed.take_if(|_| current == 0);
+        let stalled = feed.as_ref().is_some_and(|f| f.holding());
+        if status.stalled.swap(stalled, Ordering::Relaxed) != stalled {
+            log::info!("audio: generation {current} at {:?} {}", song_pos(&song_ms), if stalled { "waits for more of the song" } else { "goes on" });
+            wake();
         }
         if current != 0 {
             let pos = song_pos(&song_ms);
@@ -3854,7 +3993,7 @@ mod tests {
         let slot = Arc::new(std::sync::Mutex::new(None));
         let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let reverb = reverb::Reverb::new(status.reverb.clone(), 48_000);
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter };
+        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter, pulls: Default::default() };
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));
@@ -4023,6 +4162,95 @@ mod tests {
         }
     }
 
+    /// A song decoded ahead whose next second is late: it goes quiet without a click, stays
+    /// where it is, and goes on from there once there's enough, nothing lost.
+    #[test]
+    fn a_song_short_of_its_next_part_holds() {
+        use std::num::NonZero;
+        /// Two channels of `RATE` frames a second, each sample its frame's number, with a wait
+        /// at two seconds.
+        struct Late(u32, Arc<AtomicBool>);
+        const RATE: u32 = 8000;
+        impl Iterator for Late {
+            type Item = f32;
+            fn next(&mut self) -> Option<f32> {
+                while self.0 == 2 * RATE * 2 && !self.1.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                self.0 += 1;
+                (self.0 <= RATE * 2 * 5).then(|| ((self.0 - 1) / 2) as f32 + 1.0)
+            }
+        }
+        impl rodio::Source for Late {
+            fn current_span_len(&self) -> Option<usize> {
+                None
+            }
+            fn channels(&self) -> rodio::ChannelCount {
+                NonZero::new(2).unwrap()
+            }
+            fn sample_rate(&self) -> rodio::SampleRate {
+                NonZero::new(RATE).unwrap()
+            }
+            fn total_duration(&self) -> Option<Duration> {
+                None
+            }
+        }
+        let until = |what: &dyn Fn() -> bool| {
+            let from = Instant::now();
+            while !what() {
+                assert!(from.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let came = Arc::new(AtomicBool::new(false));
+        let song = ahead::Ahead::new(Late(0, came.clone()));
+        let feed = song.feed();
+        // (What's decoded is put in batches.)
+        until(&|| feed.ready() + 1024 > u64::from(2 * RATE));
+        feed.go_live();
+        let mut m = Meter::new(song, Arc::new(AudioStatus::default()), 0, Arc::new(AtomicU32::new(0))).with_feed(Some(feed.clone()));
+        let out: Vec<f32> = m.by_ref().take(RATE as usize * 2 * 3).collect();
+        assert!(feed.holding());
+        let silent = out.iter().position(|&s| s == 0.0).unwrap();
+        // It was turned down over a few ms, before what there was ran out, and then read no more.
+        assert!(silent % 2 == 0 && out[silent..].iter().all(|&s| s == 0.0));
+        let quieter = out.iter().enumerate().position(|(i, &s)| s < (i / 2) as f32 + 1.0).unwrap();
+        assert_eq!((silent - quieter) / 2, RATE as usize * HOLD_FADE_MS as usize / 1000 - 1);
+        assert!(feed.ready() > u64::from(RATE / 8), "{} frames kept", feed.ready());
+        // Some more is not enough yet; a second and a half is.
+        came.store(true, Ordering::Relaxed);
+        until(&|| feed.enough(1));
+        let on: Vec<f32> = m.by_ref().take(RATE as usize).collect();
+        assert!(!feed.holding());
+        let back = on.iter().position(|&s| s != 0.0).unwrap();
+        let at = back + RATE as usize / 10;
+        assert_eq!((back % 2, on[at] as usize), (0, (silent + at - back) / 2 + 1), "it went on somewhere else");
+        // To its end, which isn't a reason to hold.
+        let rest = m.by_ref().inspect(|s| assert!(*s > 0.0)).count();
+        assert_eq!(silent + (on.len() - back) + rest, RATE as usize * 2 * 5);
+        assert!(!feed.holding());
+    }
+
+    /// iOS stopping the output is told by nothing being taken of what plays.
+    #[test]
+    fn an_output_that_takes_nothing_is_opened_again() {
+        let (mut p, t0) = (Pulse::default(), Instant::now());
+        let at = |ms| t0 + Duration::from_millis(ms);
+        assert!(!p.stopped(Some(0), at(0)));
+        assert!(!p.stopped(Some(0), at(1400)));
+        assert!(p.stopped(Some(0), at(1500)));
+        // It's given a while to start.
+        assert!(!p.stopped(Some(0), at(3000)));
+        assert!(p.stopped(Some(0), at(5500)));
+        // Taking, or with nothing playing, it's fine.
+        assert!(!p.stopped(Some(400), at(9600)));
+        assert!(!p.stopped(Some(800), at(19_600)));
+        assert!(!p.stopped(None, at(40_000)));
+        assert!(!p.stopped(Some(800), at(60_000)));
+        assert!(!p.stopped(Some(801), at(61_000)));
+        assert!(p.stopped(Some(801), at(62_500)));
+    }
+
     /// Two seconds of a 173.3 Hz stereo sine at 48 kHz: from one spot to another, its
     /// samples don't line up, so cutting straight across would jump.
     fn sine() -> rodio::buffer::SamplesBuffer {
@@ -4093,7 +4321,7 @@ mod tests {
         let mut out: Vec<f32> = source.by_ref().take(48_000).collect();
         let mut later = sine();
         rodio::Source::try_seek(&mut later, Duration::from_millis(213)).unwrap();
-        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, Some(SEEK_FADE_MS), None);
+        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, None, Some(SEEK_FADE_MS), None);
         out.extend(source.by_ref().take(9_600));
         assert!(largest_step(&out) < 0.03, "{}", largest_step(&out));
         // The old spot has faded out and is done.

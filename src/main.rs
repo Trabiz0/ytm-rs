@@ -173,8 +173,6 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
-    #[cfg(target_os = "ios")]
-    ios::init_audio();
     settle_window_system();
     trim_heap_periodically();
     update::clean_portable();

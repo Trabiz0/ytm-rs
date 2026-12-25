@@ -31,6 +31,8 @@ const RETRIES: u32 = 6;
 /// A response that delivers nothing for this long is dead; a slow one that keeps
 /// delivering is fine, however long the block takes.
 const STALL: Duration = Duration::from_secs(20);
+/// The same on a phone, where that's mostly a connection the network dropped on the way.
+const PHONE_STALL: Duration = Duration::from_secs(8);
 /// For a file of one of the user's own sources, fewer tries and a shorter wait: one whose
 /// server dies or goes quiet mid-song is given up on in about ten seconds (two tries of
 /// five), and the song goes on from YouTube, which has it too, where it was.
@@ -66,6 +68,13 @@ const PEEK_BLOCKS: usize = 3;
 pub const WINDOWED_FROM: u64 = 40 * 1024 * 1024;
 const AHEAD: usize = 40;
 const BEHIND: usize = 8;
+/// Where songs are decoded ahead (`audio::ahead`: a phone), the blocks from where one is read
+/// that are fetched before any other, one after the other. All `WORKERS` at once share a slow
+/// line between them, and the block to play next came no sooner than the ones after it: a
+/// start that stutters.
+const SOONEST: usize = 2;
+/// How far back what came of a song tells how fast it's coming (`Shared::lasts`).
+const FLOW: Duration = Duration::from_secs(3);
 
 /// Block `idx`'s first byte in a file.
 fn block_start(idx: usize) -> u64 {
@@ -113,6 +122,9 @@ pub struct DownloadFailure {
 struct Inner {
     blocks: Vec<Option<Bytes>>,
     in_flight: Vec<bool>,
+    /// How much has come of each block on its way, and when what came lately did (`lasts`).
+    part: Vec<u64>,
+    flow: std::collections::VecDeque<(std::time::Instant, u64)>,
     /// Block a reader most recently needed; workers prioritize from here.
     want: usize,
     error: Option<String>,
@@ -128,6 +140,8 @@ struct Inner {
     /// what's near these).
     wants: Vec<(u64, usize)>,
     windowed: bool,
+    /// The blocks a reader is at get all the bandwidth there is until they're here (`claim`).
+    soonest: bool,
     /// How many blocks around a reader a windowed file keeps (`AHEAD`, `BEHIND`; less of a
     /// source's large segments, `take_in`).
     ahead: usize,
@@ -152,6 +166,14 @@ impl Inner {
     /// Whether block `i` belongs in memory now.
     fn in_window(&self, i: usize) -> bool {
         !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + self.behind >= w && i < w + self.ahead)
+    }
+
+    /// The first of the blocks to play next that's still to come. (Past a prefetch's limit
+    /// none is, nor is what a windowed file doesn't keep.)
+    fn soon(&self) -> Option<usize> {
+        let n = self.blocks.len();
+        let start = self.want.min(n.saturating_sub(1));
+        (start..(start + SOONEST).min(n)).find(|&i| i < self.limit && self.blocks[i].is_none() && self.in_window(i))
     }
 }
 
@@ -261,6 +283,8 @@ impl Shared {
             inner: Mutex::new(Inner {
                 blocks: vec![None; n],
                 in_flight: vec![false; n],
+                part: vec![0; n],
+                flow: Default::default(),
                 want: 0,
                 error: None,
                 refused: false,
@@ -274,6 +298,7 @@ impl Shared {
                 behind: BEHIND,
                 came: 0,
                 largest: 0,
+                soonest: crate::audio::ahead::on(),
                 ever: vec![false; n],
                 fetched: 0,
                 head: limit,
@@ -511,6 +536,51 @@ impl Shared {
         !inner.cancelled && inner.error.is_none() && (0..inner.limit).any(|i| inner.blocks[i].is_none() && inner.in_window(i))
     }
 
+    /// What's played next is still to come: what else there is to fetch (pictures) makes way.
+    pub fn hungry(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        !inner.cancelled && inner.error.is_none() && inner.readers > 0 && inner.soon().is_some()
+    }
+
+    /// `n` bytes more of block `idx` came.
+    fn came(&self, idx: usize, n: usize) {
+        let now = std::time::Instant::now();
+        let mut inner = self.inner.lock().unwrap();
+        inner.part[idx] += n as u64;
+        inner.flow.push_back((now, n as u64));
+        while inner.flow.front().is_some_and(|(at, _)| now - *at > FLOW) {
+            inner.flow.pop_front();
+        }
+    }
+
+    /// Whether the song plays on past what's here of it without a gap, if it starts at `at`
+    /// now, `hand` of it decoded, and goes on coming as fast as it does: the next block is
+    /// here in time, and the ones after it come faster than they play.
+    pub fn lasts(&self, at: Duration, hand: Duration) -> bool {
+        let here = (hand + self.in_memory_from(at + hand)).as_secs_f64();
+        let inner = self.inner.lock().unwrap();
+        let first = match &self.segments {
+            Some(starts) => starts.partition_point(|&s| s <= (at + hand).as_secs_f64()).saturating_sub(1),
+            None => inner.want,
+        };
+        let Some(next) = (first..inner.blocks.len()).find(|&i| inner.blocks[i].is_none()) else { return true };
+        // How large it is, and how much a second of the song takes. A segment's size is told
+        // from the ones that are here.
+        let length = self.length_ms() as f64 / 1000.0;
+        let (size, second) = match &self.segments {
+            Some(starts) => {
+                let (n, bytes) = inner.blocks.iter().flatten().fold((0, 0), |(n, sum), b| (n + 1, sum + b.len()));
+                let size = bytes as f64 / f64::from(n.max(1));
+                (size, size * starts.len() as f64 / length)
+            }
+            None => ((block_start(next + 1).min(self.total) - block_start(next)) as f64, self.total as f64 / length),
+        };
+        let Some((since, _)) = inner.flow.front() else { return false };
+        let speed = inner.flow.iter().map(|(_, n)| *n as f64).sum::<f64>() / since.elapsed().as_secs_f64().max(0.25);
+        let left = (size - inner.part[next] as f64).max(0.0);
+        speed > second * 1.15 && here > left / speed * 1.3 + 0.7
+    }
+
     /// Stopped with `cancel`: skipped, or a prefetch that was superseded.
     pub fn cancelled(&self) -> bool {
         self.inner.lock().unwrap().cancelled
@@ -552,12 +622,13 @@ impl Shared {
         let start = inner.want.min(n.saturating_sub(1));
         let mut missing = false;
         let first_alone = self.fragments.is_some() && !inner.ever[0];
+        let only = inner.soonest.then(|| inner.soon()).flatten();
         for i in (start..n).chain(0..start) {
             if inner.blocks[i].is_some() || inner.in_flight[i] {
                 continue;
             }
             missing = true;
-            if first_alone && i > 0 {
+            if (first_alone && i > 0) || only.is_some_and(|soon| soon != i) {
                 continue;
             }
             if (i < inner.limit || inner.peeked.contains(&i)) && inner.in_window(i) {
@@ -595,8 +666,12 @@ impl Shared {
             // The workers that waited for it (`claim`) see to the others now.
             self.changed.notify_waiters();
         }
+        if inner.soonest && inner.soon() == Some(idx) {
+            self.changed.notify_waiters();
+        }
         inner.blocks[idx] = Some(data);
         inner.in_flight[idx] = false;
+        inner.part[idx] = 0;
         if !std::mem::replace(&mut inner.ever[idx], true) {
             inner.fetched += 1;
             if inner.fetched == inner.blocks.len() {
@@ -786,6 +861,18 @@ impl std::fmt::Display for Stalled {
 
 impl std::error::Error for Stalled {}
 
+/// The connection a block came over is likely dead (`proxy::cut`): it's asked for over a new one.
+#[derive(Debug)]
+struct Cut;
+
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the network changed")
+    }
+}
+
+impl std::error::Error for Cut {}
+
 /// The buffer a background download makes way for (the playing song's), if any.
 pub type Ahead = Arc<dyn Fn() -> Option<Arc<Shared>> + Send + Sync>;
 
@@ -828,7 +915,7 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments });
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..WORKERS {
-        let (http, ua, shared, slot, ahead) = (http.clone(), ua.clone(), shared.clone(), slot.clone(), ahead.clone());
+        let (mut http, ua, shared, slot, ahead) = (http.clone(), ua.clone(), shared.clone(), slot.clone(), ahead.clone());
         set.spawn(async move {
             loop {
                 if let Some(ahead) = &ahead {
@@ -874,7 +961,13 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                         // A refreshed URL is tied to the address that resolved it, which is the
                         // current shared client's (a proxy may have switched exits since).
                         let client = http.clone().filter(|_| version == 0).unwrap_or_else(crate::proxy::http);
-                        fetch(&client, &url, &ua, range).await.and_then(|data| {
+                        let mut cut = crate::proxy::cut();
+                        shared.inner.lock().unwrap().part[idx] = 0;
+                        let fetched = tokio::select! {
+                            data = fetch(&client, &url, &ua, range, |n| shared.came(idx, n)) => data,
+                            _ = cut.changed() => Err(Cut.into()),
+                        };
+                        fetched.and_then(|data| {
                             let empty_tail = short_tail && Some(idx + 1) == segments && data.is_empty();
                             if transport_stream && !empty_tail {
                                 crate::hls::unpack_audio(&data)
@@ -887,6 +980,11 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                         Ok(data) => {
                             shared.put(idx, data);
                             break;
+                        }
+                        // (The client it began with has only connections to that network.)
+                        Err(e) if e.is::<Cut>() => {
+                            log::info!("{what}: {e}, asking again");
+                            http = None;
                         }
                         Err(e) if is_forbidden(&e) && slot.renew(version).await => {}
                         // A host that can't be reached (one blocked by name) or that sends
@@ -993,14 +1091,16 @@ enum Range {
 }
 
 /// A range comes back with exactly its length; a segment's isn't known.
-async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> anyhow::Result<Bytes> {
-    let stalled = || anyhow::Error::new(Stalled(STALL));
+/// `came` hears of what comes, as it does.
+async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range, came: impl Fn(usize)) -> anyhow::Result<Bytes> {
+    let stall = if crate::ui::phone::here() { PHONE_STALL } else { STALL };
+    let stalled = || anyhow::Error::new(Stalled(stall));
     let mut req = http.get(url).header("User-Agent", ua);
     if let Range::Header(a, b) = range {
         req = req.header("Range", format!("bytes={a}-{b}"));
     }
     // Errors leave the URL out: it carries the client's IP address and signatures (logs).
-    let mut resp = tokio::time::timeout(STALL, req.send())
+    let mut resp = tokio::time::timeout(stall, req.send())
         .await
         .map_err(|_| stalled())?
         .and_then(reqwest::Response::error_for_status)
@@ -1013,7 +1113,8 @@ async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> any
         Range::Whole => None,
     };
     let mut buf = bytes::BytesMut::with_capacity(expect.or(resp.content_length()).unwrap_or(0) as usize);
-    while let Some(chunk) = tokio::time::timeout(STALL, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
+    while let Some(chunk) = tokio::time::timeout(stall, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
+        came(chunk.len());
         buf.extend_from_slice(&chunk);
     }
     if let Some(expect) = expect {
@@ -1408,7 +1509,7 @@ impl StreamReader {
             if let Some(w) = inner.wants.iter_mut().find(|(id, _)| *id == self.id) {
                 w.1 = idx;
             }
-            if inner.windowed {
+            if inner.windowed || inner.soonest {
                 self.shared.changed.notify_waiters();
             }
         }
@@ -1429,7 +1530,11 @@ impl StreamReader {
             if inner.cancelled {
                 return Err(io::Error::other("download cancelled"));
             }
-            inner = self.shared.ready.wait(inner).unwrap();
+            // Decoded ahead for a player that has gone (a seek put another in its place).
+            if crate::audio::ahead::left() {
+                return Err(io::Error::other("nobody plays it any more"));
+            }
+            inner = self.shared.ready.wait_timeout(inner, Duration::from_millis(500)).unwrap().0;
         }
     }
 }
@@ -2104,6 +2209,18 @@ pub enum TrackDecoder {
     Hls(Box<crate::hls::HlsSource>),
     /// FLAC from a source's DASH segments.
     Dash(Box<crate::dash::FlacSource>),
+    /// Any of those, decoded ahead on a thread of its own (`audio::ahead`).
+    Ahead(Box<crate::audio::ahead::Ahead>),
+}
+
+impl TrackDecoder {
+    /// How far ahead it's decoded, where it is.
+    pub fn feed(&self) -> Option<Arc<crate::audio::ahead::Feed>> {
+        match self {
+            Self::Ahead(a) => Some(a.feed()),
+            _ => None,
+        }
+    }
 }
 
 impl Iterator for TrackDecoder {
@@ -2115,6 +2232,7 @@ impl Iterator for TrackDecoder {
             Self::Opus(d) => d.next(),
             Self::Hls(d) => d.next(),
             Self::Dash(d) => d.next(),
+            Self::Ahead(d) => d.next(),
         }
     }
 }
@@ -2126,6 +2244,7 @@ impl rodio::Source for TrackDecoder {
             Self::Opus(d) => d.current_span_len(),
             Self::Hls(d) => d.current_span_len(),
             Self::Dash(d) => d.current_span_len(),
+            Self::Ahead(d) => d.current_span_len(),
         }
     }
     fn channels(&self) -> rodio::ChannelCount {
@@ -2134,6 +2253,7 @@ impl rodio::Source for TrackDecoder {
             Self::Opus(d) => d.channels(),
             Self::Hls(d) => d.channels(),
             Self::Dash(d) => d.channels(),
+            Self::Ahead(d) => d.channels(),
         }
     }
     fn sample_rate(&self) -> rodio::SampleRate {
@@ -2142,6 +2262,7 @@ impl rodio::Source for TrackDecoder {
             Self::Opus(d) => d.sample_rate(),
             Self::Hls(d) => d.sample_rate(),
             Self::Dash(d) => d.sample_rate(),
+            Self::Ahead(d) => d.sample_rate(),
         }
     }
     fn total_duration(&self) -> Option<Duration> {
@@ -2150,6 +2271,7 @@ impl rodio::Source for TrackDecoder {
             Self::Opus(d) => d.total_duration(),
             Self::Hls(d) => d.total_duration(),
             Self::Dash(d) => d.total_duration(),
+            Self::Ahead(d) => d.total_duration(),
         }
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
@@ -2158,6 +2280,7 @@ impl rodio::Source for TrackDecoder {
             Self::Opus(d) => d.try_seek(pos),
             Self::Hls(d) => d.try_seek(pos),
             Self::Dash(d) => d.try_seek(pos),
+            Self::Ahead(d) => d.try_seek(pos),
         }
     }
 }
@@ -2319,6 +2442,85 @@ mod tests {
         server.abort();
         assert_eq!(shared.error(), None);
         assert_eq!(shared.bytes().as_deref(), Some(&b"x"[..]));
+    }
+
+    /// On a phone the two blocks played next have the line to themselves, wherever it's played
+    /// from; elsewhere, and once they're here, all the workers fetch.
+    #[test]
+    fn a_phone_fetches_what_plays_next_first() {
+        use super::Claim;
+        use std::io::{Read, Seek};
+        let total = super::FIRST + 20 * super::BLOCK;
+        let claims = |s: &super::Shared| std::iter::from_fn(|| if let Claim::Block(i) = s.claim() { Some(i) } else { None }).take(4).collect::<Vec<_>>();
+        let put = |s: &super::Shared, i: usize| s.put(i, bytes::Bytes::from(vec![0; (super::block_start(i + 1).min(total) - super::block_start(i)) as usize]));
+        assert_eq!(claims(&super::Shared::new(total, 0, None, false, false)), [0, 1, 2, 3]);
+
+        let _phone = crate::ui::phone::pretend();
+        let shared = super::Shared::new(total, 0, None, false, false);
+        let mut reader = super::StreamReader::new(shared.clone());
+        assert_eq!(claims(&shared), [0]);
+        assert!(shared.hungry());
+        put(&shared, 0);
+        assert_eq!(claims(&shared), [1]);
+        put(&shared, 1);
+        assert!(!shared.hungry());
+        assert_eq!(claims(&shared), [2, 3, 4, 5]);
+        // Read somewhere else, that's next.
+        reader.seek(std::io::SeekFrom::Start(super::block_start(12))).unwrap();
+        put(&shared, 12);
+        reader.read_exact(&mut [0; 16]).unwrap();
+        assert!(shared.hungry());
+        assert_eq!(claims(&shared), [13]);
+        put(&shared, 13);
+        assert_eq!(claims(&shared), [14, 15, 16, 17]);
+        // Nobody left to play it: nothing else has to make way.
+        put(&shared, 2);
+        drop(reader);
+        assert!(!shared.hungry());
+
+        // A prefetch's start is all there is to have of it.
+        let shared = super::Shared::new(total, 0, None, false, true);
+        assert_eq!(claims(&shared), [0]);
+        put(&shared, 0);
+        assert_eq!(claims(&shared), [1]);
+        put(&shared, 1);
+        assert_eq!(claims(&shared), [0; 0]);
+        assert!(!shared.hungry());
+    }
+
+    /// A song starts once the next part of it comes in time, as fast as it has been coming.
+    #[test]
+    fn a_song_starts_when_the_rest_will_come_in_time() {
+        // 128 kbps: 16 KB a second, so 4 s in the first block and 16 s in each other.
+        let total = super::FIRST + 20 * super::BLOCK;
+        let shared = super::Shared::new(total, total * 1000 / 16_000, None, false, false);
+        let block = |i: usize| bytes::Bytes::from(vec![0; (super::block_start(i + 1).min(total) - super::block_start(i)) as usize]);
+        let secs = Duration::from_secs_f64;
+        // `n` bytes came of block `i`, over the last `over` seconds.
+        let came = |i: usize, n: u64, over: f64| {
+            let mut inner = shared.inner.lock().unwrap();
+            let now = std::time::Instant::now();
+            inner.part[i] = n;
+            inner.flow = (0..10).map(|k| (now - secs(over * (1.0 - f64::from(k) / 10.0)), n / 10)).collect();
+        };
+        assert!(!shared.lasts(Duration::ZERO, secs(3.0)), "nothing says how fast it comes");
+        shared.put(0, block(0));
+        // 20 KB/s: 240 KB more take 12 s.
+        came(1, 20_000, 1.0);
+        assert!(!shared.lasts(Duration::ZERO, secs(3.5)));
+        // As slow, but 200 KB of it are here: 3 s.
+        shared.inner.lock().unwrap().part[1] = 200_000;
+        assert!(!shared.lasts(Duration::ZERO, secs(3.5)) && shared.lasts(Duration::ZERO, secs(5.0)));
+        // 500 KB/s: half a second.
+        came(1, 150_000, 0.3);
+        assert!(shared.lasts(Duration::ZERO, secs(1.5)));
+        // Slower than it plays, whatever is here: it runs dry later on.
+        came(1, 15_000, 1.0);
+        shared.inner.lock().unwrap().part[1] = 260_000;
+        assert!(!shared.lasts(Duration::ZERO, secs(3.5)));
+        // All of it.
+        (1..21).for_each(|i| shared.put(i, block(i)));
+        assert!(shared.lasts(Duration::ZERO, secs(1.0)));
     }
 
     /// Skipping a song must release its buffer even if the server stops mid-block.

@@ -179,6 +179,7 @@ impl BytesLoader for HttpImages {
                 return;
             }
             let res = async {
+                backend.after_the_song().await;
                 let _turn = turns.acquire().await;
                 // A theme's picture as the site's other files are asked for: never followed elsewhere.
                 let http = if crate::themes_site::owns(&uri) { crate::themes_site::client(Duration::from_secs(20)).map_err(|e| e.to_string())? } else { http };

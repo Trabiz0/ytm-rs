@@ -665,8 +665,20 @@ fn handle_user_events(mtm: MainThreadMarker) {
     }
 }
 
+/// Aeri: whether the last word to the windows was that they're hidden.
+static OCCLUDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Aeri: whether the windows were told they're hidden and not that they're back, once.
+pub(super) fn take_occluded() -> bool {
+    OCCLUDED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, occluded: bool) {
     let mtm = MainThreadMarker::from(application);
+    // (Told so here for what's listed; the first frame after it says so again.)
+    if occluded {
+        OCCLUDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 
     let mut events = Vec::new();
     #[allow(deprecated)]
