@@ -5,12 +5,15 @@ on:
     branches: [mac-check]
 permissions:
   contents: read
+concurrency:
+  group: mac-check
+  cancel-in-progress: true
 jobs:
   mac:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, macos-15-intel]
+        os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
