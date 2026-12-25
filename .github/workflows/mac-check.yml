@@ -10,11 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [ubuntu-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - run: |
+      - run: uname -a; date -u
+      - if: runner.os == 'macOS'
+        run: |
           sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; df -h / | tail -1
           xcodebuild -version
           ls -d /Applications/Xcode*.app
