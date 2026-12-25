@@ -167,13 +167,14 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
 
 /// Dev hook: `YTM_SCRIPT="<secs>:<step>;…"` drives a test window that has no mouse or
 /// keyboard, with seconds from the first frame. A phone's has a finger for a mouse. Steps: `m:x,y` moves the pointer, `c:x,y`
-/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `a:1` holds Alt down until `a:0`, `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
+/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `x:x,y` has the system take the finger there instead, `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `a:1` holds Alt down until `a:0`, `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
 pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     use std::sync::OnceLock;
     use std::time::Instant;
     enum Step {
         Move(egui::Pos2),
         Press(egui::Pos2, egui::PointerButton, bool),
+        Taken(egui::Pos2),
         Resize(egui::Pos2),
         Text(&'static str),
         Key(egui::Key),
@@ -204,6 +205,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 // Press and let go as two steps, with moves between them: a drag.
                 ("d" | "md", Some(p)) => steps.extend([(at, Step::Move(p)), (at, Step::Press(p, button(kind), true))]),
                 ("u" | "mu", Some(p)) => steps.extend([(at, Step::Move(p)), (at, Step::Press(p, button(kind), false))]),
+                ("x", Some(p)) => steps.push((at, Step::Taken(p))),
                 ("r", Some(p)) => steps.push((at, Step::Resize(p))),
                 ("t", _) => steps.push((at, Step::Text(value))),
                 ("k", _) if let Some(key) = script_key(value) => steps.push((at, Step::Key(key))),
@@ -246,6 +248,10 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 }
             }
             Step::Press(p, button, pressed) => raw.events.push(egui::Event::PointerButton { pos: *p, button: *button, pressed: *pressed, modifiers: egui::Modifiers::NONE }),
+            Step::Taken(p) => {
+                TOUCHING.store(false, Ordering::Relaxed);
+                raw.events.extend([touch(egui::TouchPhase::Cancel, *p), egui::Event::PointerGone]);
+            }
             Step::Resize(p) => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(p.to_vec2())),
             Step::Text(text) => raw.events.push(egui::Event::Text((*text).to_owned())),
             // Positive scrolls down, in lines.

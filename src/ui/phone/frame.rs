@@ -32,7 +32,7 @@ impl Pull {
     /// and whether it's gone, and the one before it is to come.
     pub fn step(&mut self, ctx: &Context, id: Id, layer: LayerId, can: bool, width: f32) -> (f32, bool) {
         let (since, origin, at) = ctx.input(|i| (i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        let (down, let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
+        let (let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
         let edge = ctx.viewport_rect().left();
         if let (Some(since), Some(origin), Some(at)) = (since, origin, at)
             && can
@@ -54,7 +54,7 @@ impl Pull {
             if same && let Some(at) = at {
                 self.slide = Slide { off: (at.x - from).max(0.0), v: 0.0 };
             }
-            if !same || !down || let_go {
+            if !same || !super::finger(ctx) || let_go {
                 self.held = None;
                 let v = if let_go { speed.clamp(-4000.0, 4000.0) } else { 0.0 };
                 self.slide.v = v;
@@ -99,17 +99,17 @@ impl Refresh {
     fn step(&mut self, ctx: &Context, layer: LayerId, room: Rect, top: bool, loading: bool) -> bool {
         let now = ctx.input(|i| i.time);
         let (since, origin, at) = ctx.input(|i| (i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        let (pressed, down, dt) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.primary_down(), i.stable_dt.min(0.05)));
+        let (pressed, let_go, dt) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.primary_released(), i.stable_dt.min(0.05)));
         if pressed && let (Some(since), Some(origin)) = (since, origin) {
             self.held = (top && room.contains(origin) && ctx.layer_id_at(origin) == Some(layer) && !egui::Popup::is_any_open(ctx)).then_some((since, None));
         }
         if let Some((press, from)) = self.held
             && self.going.is_none()
         {
-            let free = down && since == Some(press) && swipe::open(ctx, press);
+            let free = super::finger(ctx) && since == Some(press) && swipe::open(ctx, press);
             if !free {
                 self.held = None;
-                if self.slide.off > ENOUGH {
+                if let_go && self.slide.off > ENOUGH {
                     self.going = Some(now);
                     ctx.request_repaint();
                     return true;
@@ -248,5 +248,45 @@ fn foot(app: &mut App, ui: &mut Ui, view: Rect, screen: Rect) {
         Some(Some(tab)) => app.tap_tab(tab),
         Some(None) => app.phone.create_open = !app.phone.create_open,
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{catch, pretend, tests::touch};
+    use super::*;
+    use egui::TouchPhase::{Cancel, End, Move, Start};
+
+    /// Pulled along by its edge a page goes once it's let go of far enough, and comes back where
+    /// the system takes the finger.
+    #[test]
+    fn a_page_goes_only_when_its_let_go() {
+        let _phone = pretend();
+        for (last, goes) in [(End, true), (Cancel, false)] {
+            let ctx = Context::default();
+            let (mut pull, mut time) = (Pull::default(), 1.0);
+            let mut frame = |mut events| {
+                catch(&ctx, &mut events);
+                time += 1.0 / 60.0;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(393.0, 852.0))), time: Some(time), events, ..Default::default() };
+                let mut now = (0.0, false);
+                ctx.run_ui(raw, |ui| now = pull.step(&ctx, Id::unique("page"), ui.layer_id(), true, 393.0)).textures_delta.clear();
+                now
+            };
+            frame(vec![]);
+            frame(touch(Start, pos2(4.0, 400.0)));
+            let mut off = 0.0;
+            for i in 1..=30 {
+                off = frame(touch(Move, pos2(4.0 + 8.0 * i as f32, 400.0))).0;
+            }
+            assert!((225.0..=235.0).contains(&off), "{off}");
+            let mut gone = frame(touch(last, pos2(244.0, 400.0))).1;
+            for _ in 0..90 {
+                let (at, out) = frame(vec![]);
+                gone |= out;
+                off = at;
+            }
+            assert_eq!((gone, off), (goes, 0.0), "{last:?}");
+        }
     }
 }

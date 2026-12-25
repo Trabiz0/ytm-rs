@@ -50,7 +50,7 @@ impl Aside {
     fn step(&mut self, ui: &Ui, card: Rect, width: f32) -> Option<bool> {
         let ctx = ui.ctx();
         let (since, origin, at) = ctx.input(|i| (i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos()));
-        let (down, let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
+        let (let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
         if let (Some(since), Some(origin), Some(at)) = (since, origin, at)
             && self.held.is_none()
             && card.contains(origin)
@@ -69,7 +69,7 @@ impl Aside {
                 self.slide = Slide { off: (self.slide.off + at.x - from).clamp(-width, width), v: 0.0 };
                 self.held = Some((press, at.x));
             }
-            if !same || !down || let_go {
+            if !same || !super::finger(ctx) || let_go {
                 self.held = None;
                 self.slide.v = if let_go { speed.clamp(-3000.0, 3000.0) } else { 0.0 };
                 let (off, v) = (self.slide.off, self.slide.v);

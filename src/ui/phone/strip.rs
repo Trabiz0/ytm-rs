@@ -8,7 +8,7 @@ use egui::{Id, Pos2, Rangef, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::super::swipe;
 use super::sheet::Slide;
-use super::{SIDE, covered, glides};
+use super::{SIDE, covered, finger, glides};
 
 /// How far a finger has gone before it's clear that it goes sideways (see `swipe::sets_out`).
 pub const CLEAR: f32 = 10.0;
@@ -73,7 +73,8 @@ pub fn strip_at(ui: &mut Ui, key: impl Hash + std::fmt::Debug, rect: Rect, side:
     let mut s: Scroll = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let most = (s.width + 2.0 * side - rect.width()).max(0.0);
     let (since, origin, latest) = ctx.input(|i| (i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos()));
-    let (down, let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
+    let (let_go, speed, dt) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.velocity().x, i.stable_dt.min(0.05)));
+    let down = finger(&ctx);
     let here = |p: Pos2| rect.contains(p) && ui.clip_rect().contains(p) && ctx.layer_id_at(p) == Some(ui.layer_id()) && !covered(ui, p);
     if ctx.input(|i| i.pointer.any_pressed()) && origin.is_some_and(here) {
         // A finger on it stops it.

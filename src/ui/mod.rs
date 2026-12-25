@@ -2570,13 +2570,8 @@ impl eframe::App for App {
         fps::begin();
         #[cfg(target_os = "ios")]
         winit::platform::ios::HIGH_REFRESH_RATE.store(self.logged_in, std::sync::atomic::Ordering::Relaxed);
-        // Turned on its side, a phone has a desktop window's layout, drawn smaller to have the room.
         if phone::here() {
-            let window = phone::window(ctx);
-            let zoom = phone::zoom(window, self.phone_zoom);
-            if window.min_elem() > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
-                ctx.set_zoom_factor(zoom);
-            }
+            phone::fit(ctx, self.phone_zoom);
         }
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
@@ -3348,6 +3343,7 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
+        phone::note_window(ctx, raw);
         #[cfg(target_os = "ios")]
         {
             // The frame's time is when the screen shows it, one refresh after the one before.

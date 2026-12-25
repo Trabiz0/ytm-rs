@@ -90,7 +90,31 @@ pub fn upright(ctx: &egui::Context) -> bool {
 
 /// The window's size, in points of the system's own size.
 pub fn window(ctx: &egui::Context) -> Vec2 {
-    ctx.viewport_rect().size() * ctx.zoom_factor()
+    ctx.data(|d| d.get_temp(window_id())).unwrap_or_else(|| ctx.viewport_rect().size() * ctx.zoom_factor())
+}
+
+/// Keeps the size the system gives the window, before each frame. In the frame that the zoom
+/// changes egui's own leaves out what's clear around the notch: the zoom that fits that would be
+/// another one, and the next frame's the first again, and so on.
+pub fn note_window(ctx: &egui::Context, raw: &egui::RawInput) {
+    if let Some(r) = raw.screen_rect.filter(|_| here()) {
+        let size = r.size() * ctx.zoom_factor();
+        ctx.data_mut(|d| d.insert_temp(window_id(), size));
+    }
+}
+
+fn window_id() -> Id {
+    Id::unique("phone-window")
+}
+
+/// Has the window drawn as big as it's to be, at the size `picked`. Turned on its side, a phone
+/// has a desktop window's layout, drawn smaller to have the room.
+pub fn fit(ctx: &egui::Context, picked: Option<f32>) {
+    let window = window(ctx);
+    let zoom = zoom(window, picked);
+    if window.min_elem() > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
+        ctx.set_zoom_factor(zoom);
+    }
 }
 
 fn narrow(window: Vec2) -> bool {
@@ -222,6 +246,7 @@ pub fn catch(ctx: &egui::Context, events: &mut Vec<Event>) {
     if !ctx.input(|i| i.has_touch_screen()) {
         events.insert(0, Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase: egui::TouchPhase::Cancel, pos: egui::Pos2::ZERO, force: None });
     }
+    lift(ctx, events);
     let down = events.iter().enumerate().find_map(|(i, e)| match e {
         Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some((i, *pos)),
         _ => None,
@@ -232,6 +257,38 @@ pub fn catch(ctx: &egui::Context, events: &mut Vec<Event>) {
         // There and back again, further than a tap goes: egui makes no click of it.
         events.splice(i + 1..i + 1, [Event::PointerMoved(pos + vec2(20.0, 0.0)), Event::PointerMoved(pos)]);
     }
+}
+
+/// The system takes a finger for itself (a swipe home, Control Center) without its being let go,
+/// and egui goes on taking it for down: what's under it would stay pressed until the next one.
+/// What went with it goes back at once (see `finger`), and a frame later it's let go of, too far
+/// from where it came down for a tap.
+fn lift(ctx: &egui::Context, events: &mut Vec<Event>) {
+    let id = Id::unique("phone-taken");
+    let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    if let Some(at) = ctx.data_mut(|d| d.remove_temp::<egui::Pos2>(id)) {
+        events.splice(0..0, [Event::PointerMoved(at + vec2(20.0, 0.0)), Event::PointerMoved(at), button(at, false), Event::PointerGone]);
+        return;
+    }
+    let (mut down, mut at) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+    let mut taken = None;
+    for e in events.iter() {
+        match e {
+            Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } => (down, taken) = (*pressed, None),
+            Event::PointerMoved(to) => at = Some(*to),
+            Event::PointerGone if down => taken = at,
+            _ => {}
+        }
+    }
+    if let Some(at) = taken {
+        ctx.data_mut(|d| d.insert_temp(id, at));
+        ctx.request_repaint();
+    }
+}
+
+/// Whether there's a finger on the screen that the app has.
+pub fn finger(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.primary_down() && i.pointer.latest_pos().is_some())
 }
 
 /// The page's margins, from the sidebar and from the screen's right edge.
@@ -291,12 +348,93 @@ pub fn card_side(ctx: &egui::Context, room: f32, gap: f32, most: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// The iPhones and iPads there are, held upright.
     const PHONES: [[f32; 2]; 8] = [[320.0, 568.0], [375.0, 667.0], [375.0, 812.0], [390.0, 844.0], [393.0, 852.0], [402.0, 874.0], [430.0, 932.0], [440.0, 956.0]];
     const TABLETS: [[f32; 2]; 4] = [[744.0, 1133.0], [820.0, 1180.0], [834.0, 1194.0], [1024.0, 1366.0]];
+
+    /// A finger as winit tells of it: `Cancel` where the system takes it.
+    pub fn touch(phase: egui::TouchPhase, pos: egui::Pos2) -> Vec<Event> {
+        let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos, force: None };
+        let press = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        match phase {
+            egui::TouchPhase::Start => vec![touch, Event::PointerMoved(pos), press(true)],
+            egui::TouchPhase::Move => vec![touch, Event::PointerMoved(pos)],
+            egui::TouchPhase::End => vec![touch, press(false), Event::PointerGone],
+            egui::TouchPhase::Cancel => vec![touch, Event::PointerGone],
+        }
+    }
+
+    /// One the system takes for itself taps nothing and leaves nothing pressed, and the next one
+    /// taps as ever.
+    #[test]
+    fn a_finger_the_system_takes_is_let_go() {
+        use egui::TouchPhase::*;
+        let _phone = pretend();
+        let ctx = egui::Context::default();
+        let mut time = 1.0;
+        let mut frame = |mut events: Vec<Event>| {
+            catch(&ctx, &mut events);
+            time += 1.0 / 60.0;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(393.0, 852.0))), time: Some(time), events, ..Default::default() };
+            let mut told = (false, false);
+            ctx.run_ui(raw, |ui| {
+                let button = ui.allocate_exact_size(vec2(300.0, 300.0), egui::Sense::click()).1;
+                told = (button.is_pointer_button_down_on(), button.clicked());
+            }).textures_delta.clear();
+            told
+        };
+        let at = egui::pos2(100.0, 100.0);
+        frame(vec![]);
+        frame(vec![]);
+        assert_eq!(frame(touch(Start, at)), (true, false));
+        assert!(!frame(touch(Cancel, at)).1);
+        for _ in 0..5 {
+            assert_eq!(frame(vec![]), (false, false));
+        }
+        assert_eq!(frame(touch(Start, at)), (true, false));
+        assert!(frame(touch(End, at)).1);
+        // Taken and down again before the next frame: that shows it pressed a frame later.
+        frame(touch(Start, at));
+        frame(touch(Cancel, at));
+        assert!(!frame(touch(Start, at)).1);
+        assert_eq!(frame(vec![]), (true, false));
+        assert!(frame(touch(End, at)).1);
+    }
+
+    /// Turned, it's drawn at one other size, and stays at that, also with the room that the notch
+    /// and the home indicator take.
+    #[test]
+    fn a_turned_phone_settles_at_one_size() {
+        let _phone = pretend();
+        for [up, side] in turned(&PHONES).chain(turned(&TABLETS)) {
+            let ctx = egui::Context::default();
+            let mut sizes = Vec::new();
+            for frame in 0..60 {
+                let (window, clear) = match frame {
+                    0..20 | 40.. => (up, egui::epaint::MarginF32 { top: 62.0, bottom: 22.0, ..Default::default() }),
+                    _ => (side, egui::epaint::MarginF32 { left: 62.0, right: 62.0, bottom: 14.0, ..Default::default() }),
+                };
+                // As egui-winit and the app put it together.
+                let z = ctx.zoom_factor();
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window / z)),
+                    safe_area_insets: Some(egui::SafeAreaInsets(clear / z)),
+                    time: Some(1.0 + f64::from(frame) / 60.0),
+                    ..Default::default()
+                };
+                note_window(&ctx, &raw);
+                ctx.run_ui(raw, |ui| fit(ui.ctx(), None)).textures_delta.clear();
+                sizes.push(ctx.zoom_factor());
+            }
+            for (turn, window) in [(0, up), (20, side), (40, up)] {
+                let still = &sizes[turn + 3..turn + 20];
+                assert!(still.iter().all(|z| (z - zoom(window, None)).abs() <= 0.005), "{window:?}: {still:?}");
+            }
+        }
+    }
 
     /// Upright and on its side.
     fn turned(sizes: &[[f32; 2]]) -> impl Iterator<Item = [Vec2; 2]> {

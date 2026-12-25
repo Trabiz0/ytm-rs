@@ -36,7 +36,8 @@ pub fn title(ui: &mut Ui, r: Rect, name: &str, explicit: bool, font: FontId, col
     let way = long + GAP;
     let off = along(now - since, way);
     if off > 0.0 {
-        ctx.request_repaint();
+        // At most 60 a second: it goes on for as long as the player's open.
+        ctx.request_repaint_after(std::time::Duration::from_millis(12));
     } else {
         let left = STAYS - (now - since).rem_euclid(STAYS + (way / SPEED) as f64);
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
