@@ -1831,7 +1831,13 @@ pub fn install_style(ctx: &egui::Context) {
     // egui's theme is always Dark: the app draws light or dark itself (`Appearance`). Left
     // on, egui would pin the window to that Dark too, and a pinned window hears nothing more
     // from the system, so on macOS Mode: System stayed as it was at launch (#412).
-    ctx.options_mut(|o| o.sync_window_theme = false);
+    ctx.options_mut(|o| {
+        o.sync_window_theme = false;
+        // A finger that stays opens a menu as soon as anywhere else on a phone.
+        if cfg!(target_os = "ios") || std::env::var_os("YTM_PHONE").is_some() {
+            o.input_options.max_click_duration = 0.5;
+        }
+    });
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);

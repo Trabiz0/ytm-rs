@@ -958,8 +958,8 @@ pub struct App {
     smooth_scroll: bool,
     /// The frame rate in a corner (iOS, Settings › Appearance).
     show_fps: bool,
-    /// A phone's or tablet's Zoom, once one is picked (see `phone::size`).
-    phone_size: Option<f32>,
+    /// A phone's or tablet's Zoom, once one is picked (see `phone::zoom`).
+    phone_zoom: Option<f32>,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
@@ -1234,8 +1234,8 @@ pub struct App {
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
-    /// It opens over the page, not beside it: a phone's, held upright.
-    sidebar_over: bool,
+    /// A phone's own layout, held upright.
+    phone: phone::State,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1416,7 +1416,8 @@ impl App {
             ch,
             media,
             awake: crate::awake::Awake::spawn(),
-            discord: (discord_enabled && !cfg!(target_os = "ios")).then(crate::discord::Discord::spawn).flatten(),
+            // A test instance (`YTM_BACKGROUND`) isn't what anyone's listening to.
+            discord: (discord_enabled && !cfg!(target_os = "ios") && std::env::var_os("YTM_BACKGROUND").is_none()).then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -1640,7 +1641,11 @@ impl App {
             trim: Trim::No,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").map_or(phone::here(), |v| v == "1"),
-            sidebar_over: false,
+            phone: phone::State {
+                cover_first: get("phone_np").is_none(),
+                library: phone::library::View::new(get("library_grid").is_some_and(|v| v == "1")),
+                ..Default::default()
+            },
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1707,7 +1712,7 @@ impl App {
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             show_fps: get("show_fps").is_some_and(|v| v == "1") || dev::dev_var("YTM_SHOW_FPS").is_some(),
-            phone_size: get("phone_size").or_else(|| dev_var("YTM_PHONE").filter(|v| v.len() > 1).map(|v| format!("{v}e-2"))).and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()),
+            phone_zoom: get("phone_zoom").or_else(|| dev_var("YTM_PHONE").filter(|v| v.len() > 1).map(|v| format!("{v}e-2"))).and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             // On a phone it's on to begin with.
@@ -1872,6 +1877,11 @@ impl App {
             Ok("history") => app.go(Page::Library(LibTab::History)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
             Ok("settings") => app.go(Page::Settings),
+            Ok(p) if p.starts_with("settings:") => {
+                app.go(Page::Settings);
+                app.settings_tab = pages::SettingsTab::ALL.into_iter().find(|t| format!("{t:?}") == p[9..]).unwrap_or_default();
+                app.settings_page = true;
+            }
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
@@ -1984,11 +1994,15 @@ impl App {
         if page == Page::Settings {
             self.settings_open = true;
             self.settings_query.clear();
+            self.settings_moved(phone::tabs::Way::Forward);
             return;
         }
         self.settings_open = false;
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
+        }
+        if self.go_in_tab(&page) {
+            return;
         }
         if page == self.page {
             // Clicking the page you're on refreshes it. Not Home, which only the refresh
@@ -2013,12 +2027,18 @@ impl App {
         } else if self.np_open {
             self.np_open = false;
         } else if self.settings_open {
-            self.settings_open = false;
+            self.settings_back();
+        } else if std::mem::take(&mut self.phone.typing) {
+            self.reset_search();
         } else if self.search_all_shown().is_some() {
+            self.phone.tabs.way = phone::tabs::Way::Back;
             self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
+            self.phone.tabs.way = phone::tabs::Way::Back;
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
+        } else {
+            self.back_from_first();
         }
     }
 
@@ -2345,7 +2365,11 @@ impl App {
         }
     }
 
+    /// How much of the screen's bottom the player bar takes, or a phone's card and tabs.
     fn bar_height(&self) -> f32 {
+        if self.phone.on {
+            return self.phone.foot;
+        }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
@@ -2546,11 +2570,11 @@ impl eframe::App for App {
         fps::begin();
         #[cfg(target_os = "ios")]
         winit::platform::ios::HIGH_REFRESH_RATE.store(self.logged_in, std::sync::atomic::Ordering::Relaxed);
-        // The layout is a desktop window's: on a phone it's drawn smaller, to have the room.
+        // Turned on its side, a phone has a desktop window's layout, drawn smaller to have the room.
         if phone::here() {
-            let side = phone::short_side(ctx);
-            let zoom = phone::zoom(side, self.phone_size);
-            if side > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
+            let window = phone::window(ctx);
+            let zoom = phone::zoom(window, self.phone_zoom);
+            if window.min_elem() > 0.0 && (zoom - ctx.zoom_factor()).abs() > 0.005 {
                 ctx.set_zoom_factor(zoom);
             }
         }
@@ -2671,6 +2695,7 @@ impl eframe::App for App {
         self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
+        self.dev_library();
         self.dev_skip(ctx, now);
         if self.page_changed < 0.0 {
             self.page_changed = now;
@@ -2877,8 +2902,21 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
         let look = self.look();
+        let upright = phone::upright(&ctx) && !self.fullscreen;
+        if upright && !self.phone.on {
+            self.tabs_begin();
+            // Now playing there begins with the cover; from then on with what it was left on.
+            if std::mem::take(&mut self.phone.cover_first) {
+                self.np_tab = NpTab::Art;
+            }
+        }
+        self.phone.on = upright;
         // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        let np = if upright {
+            phone::player::risen(self, &ctx)
+        } else {
+            theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0)
+        };
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
@@ -2994,7 +3032,7 @@ impl eframe::App for App {
                 d.insert_temp(egui::Id::unique("kept-downloaded"), Arc::clone(&self.kept_downloaded_snapshot));
             });
         }
-        if !self.fullscreen && !covered {
+        if !self.fullscreen && !covered && !upright {
             // The top of the window, down to the search box's row: what's on it comes after.
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
@@ -3002,16 +3040,19 @@ impl eframe::App for App {
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        let over_np = (!self.fullscreen && !upright && np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
-        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
+        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered && !upright;
         // What of the sidebar is below the Settings sheet's region.
         let mut side_foot = None;
-        if !self.fullscreen && !beside_bar {
+        if upright && !covered {
+            phone::frame::show(self, ui, now);
+        }
+        if !self.fullscreen && !beside_bar && !upright {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -3069,10 +3110,10 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         self.queue_float = None;
-        if self.fullscreen || covered {
+        if self.fullscreen || covered || upright {
             shell::sidebar_resize_settle(self, &ctx);
         }
-        if !self.fullscreen && !covered {
+        if !self.fullscreen && !covered && !upright {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
@@ -3080,15 +3121,7 @@ impl eframe::App for App {
             // The logo's row is 32 points tall.
             // On macOS the window controls and sidebar toggle occupy the row above it.
             let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
-            let over = phone::upright(&ctx);
-            // It only covers the page once it's asked for.
-            if over && !self.sidebar_over {
-                self.sidebar_collapsed = true;
-            }
-            self.sidebar_over = over;
-            // On a phone the menu button is in line with the search box.
-            let head = if self.sidebar_over { (app_style.search_look.height.max(36.0) / 2.0 - 2.0) as i8 } else { titlebar::top_margin(16, 32.0) };
-            let side_margin = egui::Margin { left: 14, right: 14, top: head + below, bottom: 16 };
+            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
@@ -3109,18 +3142,12 @@ impl eframe::App for App {
             let to_edges = phone::here() && matches!(app_style.sidebar, SidebarStyle::Glass | SidebarStyle::Solid);
             let whole_side = to_edges.then(|| ui.painter().add(egui::Shape::Noop));
             let panel_frame = if to_edges { egui::Frame::new().inner_margin(side_margin) } else { side_frame };
-            // Open over the page, it leaves the page the room it has beside the rail.
-            let open_over = self.sidebar_over && collapse < 1.0;
             let side_id = egui::Id::unique("sidebar");
             let side = egui::Panel::left("nav").resizable(false)
-                .exact_size(if self.sidebar_over { shell::rail_w(self) } else { side_w })
+                .exact_size(side_w)
                 .frame(panel_frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
-                    if open_over {
-                        ui.take_available_space();
-                        return;
-                    }
                     if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                         // The cover's blur showing through the top of the sidebar, fading out.
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
@@ -3141,7 +3168,7 @@ impl eframe::App for App {
                 ui.painter().set(slot, side_frame.inner_margin(0).paint(r));
             }
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if collapse < 0.01 && !shell::is_rail(self) && !self.sidebar_over && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -3158,28 +3185,6 @@ impl eframe::App for App {
                 let slot = r.with_min_x(r.left() - side.response.rect.width());
                 floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
                 side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
-            }
-            if open_over {
-                // From the top of the screen down to the player bar, the page dimmed beside it.
-                let r = egui::Rect::from_min_max(ctx.viewport_rect().min, egui::pos2(ctx.viewport_rect().right(), side.response.rect.bottom()));
-                let menu = r.with_max_x(screen.left() + side_w);
-                let asked = self.actions.len();
-                let beside = egui::Area::new(egui::Id::unique("sidebar-over")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false).show(&ctx, |ui| {
-                    ui.set_clip_rect(r);
-                    let beside = ui.allocate_rect(r, egui::Sense::click());
-                    ui.painter().rect_filled(r, 0.0, theme::shade(0.55 * (1.0 - collapse)));
-                    ui.interact(menu, side_id.with("menu"), egui::Sense::click());
-                    ui.painter().rect_filled(menu, 0.0, theme::panel(1.0));
-                    let room = menu.with_min_y(screen.top()) - side_margin;
-                    let mut inner = ui.new_child(egui::UiBuilder::new().scope_id(side_id).max_rect(room));
-                    inner.set_clip_rect(menu);
-                    shell::sidebar(self, &mut inner);
-                    beside.clicked()
-                });
-                // It has done its job once something in it is picked.
-                if !shell::is_rail(self) && (beside.inner || self.actions.len() > asked) {
-                    self.sidebar_collapsed = !self.sidebar_collapsed;
-                }
             }
             let q = shell::queue_drawer_shown(self, &ctx);
             if q > 0.01 && screen.width() < 1000.0 {
@@ -3276,7 +3281,9 @@ impl eframe::App for App {
             self.settings_open = false;
         }
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        if !upright {
+            pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        }
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
@@ -3287,7 +3294,11 @@ impl eframe::App for App {
         }
         if np > 0.001 {
             theme::set_mode(&ctx, false);
-            nowplaying::overlay(self, &ctx, now);
+            if upright {
+                phone::player::overlay(self, &ctx, np, now);
+            } else {
+                nowplaying::overlay(self, &ctx, now);
+            }
         } else if self.cover_clip.is_some() || self.video.is_some() {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
             self.drop_cover_clip(now);
@@ -3300,6 +3311,11 @@ impl eframe::App for App {
         theme::set_mode(&ctx, light && np <= 0.001);
         queue_sheet::show(self, &ctx, now);
         theme::set_mode(&ctx, bar_light);
+        if upright {
+            phone::drawer::show(self, &ctx);
+            phone::create::show(self, &ctx);
+            phone::menu::leaving(&ctx);
+        }
         self.draw_dialog(&ctx);
         self.draw_move_downloads(&ctx, frame);
         palette::show(self, &ctx);
@@ -3598,7 +3614,7 @@ impl App {
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
         // Over the page, it isn't there at the next start.
-        storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed || self.sidebar_over));
+        storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
         storage.set_string("hidden_tracks", serde_json::to_string(&*self.hidden_tracks).unwrap_or_default());
@@ -3643,8 +3659,8 @@ impl App {
         storage.set_string("dim_bright", b(self.dim_bright));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("show_fps", b(self.show_fps));
-        if let Some(size) = self.phone_size {
-            storage.set_string("phone_size", size.to_string());
+        if let Some(zoom) = self.phone_zoom {
+            storage.set_string("phone_zoom", zoom.to_string());
         }
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
@@ -3687,6 +3703,10 @@ impl App {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
+        if !self.phone.cover_first {
+            storage.set_string("phone_np", b(true));
+        }
+        storage.set_string("library_grid", b(self.phone.library.grid));
         // Background test runs leave the user's real "last song" alone unless asked, and
         // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();

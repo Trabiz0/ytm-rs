@@ -75,29 +75,29 @@ jobs:
             for _ in $(seq 90); do grep -q 'ytm_rs\] wgpu:' "$log" && break; sleep 1; done
           }
           stop() { alive; xcrun simctl terminate "$id" $app; }
-          # Home; the keyboard over it; a search typed and entered. (Where to tap is in the
-          # app's points at its usual 120%: 467 across.)
+          # Home; the Search tab's box and the keyboard over it; a search typed and entered.
+          # (Where to tap is in points: 393 or 402 across, the tabs some 40 over the bottom.)
           run home; sleep 20; shot 1-home; stop
-          run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:200,105'
+          run keyboard SIMCTL_CHILD_YTM_SCRIPT='8:c:148,812;10:c:196,140'
           sleep 14; shot 2-keyboard; stop
-          run search SIMCTL_CHILD_YTM_SCRIPT='8:c:200,105;9:t:daft punk;10:k:enter'
+          run search SIMCTL_CHILD_YTM_SCRIPT='8:c:148,812;10:c:196,140;11.5:t:daft punk;12.5:k:enter'
           sleep 18; shot 3-results; stop
           # Scrolling by finger, let go of mid-swipe: how many frames a second.
-          run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SHOW_FPS=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:270,780;10.03:m:270,735;10.06:m:270,665;10.09:m:270,590;10.12:u:270,515;12:w:10;13:w:10;14:w:10'
+          run scroll SIMCTL_CHILD_YTM_FPS_LOG=1 SIMCTL_CHILD_YTM_SHOW_FPS=1 SIMCTL_CHILD_YTM_SCRIPT='10:d:227,655;10.03:m:227,618;10.06:m:227,559;10.09:m:227,496;10.12:u:227,433;12:w:10;13:w:10;14:w:10'
           sleep 18; shot 14-scroll; stop
           # An artist's page: its banner cut to the phone's width, not squeezed.
           run artist SIMCTL_CHILD_YTM_PAGE=artist:UC_kRDKYrUlrbtrSiyu5Tflg; sleep 16; shot 15-artist; stop
-          # The account button's page, Google's own sign-in, and Settings' list.
-          run account SIMCTL_CHILD_YTM_SCRIPT='8:c:38,394'; sleep 14; shot 7-account; stop
-          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:38,394;11:c:326,213'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; sleep 25; shot 8-signin-last; stop
-          run settings SIMCTL_CHILD_YTM_SCRIPT='8:c:38,847'; sleep 14; shot 9-settings; stop
+          # The menu the account button opens, Google's own sign-in from it, and Settings' list.
+          run menu SIMCTL_CHILD_YTM_SCRIPT='8:c:33,87'; sleep 14; shot 7-menu; stop
+          run signin SIMCTL_CHILD_YTM_SCRIPT='8:c:33,87;11:c:120,97'; sleep 15; shot 8-signin; sleep 25; shot 8-signin-later; sleep 25; shot 8-signin-last; stop
+          run settings SIMCTL_CHILD_YTM_PAGE=settings; sleep 14; shot 9-settings; stop
           # A song found by name, in now playing; then the queue over the page.
           run song SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_NOWPLAYING=1
           sleep 16; shot 4-nowplaying; stop
           run queue SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1
           sleep 16; shot 5-queue; stop
           # A song in it swiped away, and one moved by its bars.
-          run swipe SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1 SIMCTL_CHILD_YTM_SCRIPT='12:d:330,493;12.05:m:300,494;12.1:m:240,495;12.2:m:190,495;12.3:u:180,495;14:d:437,407;14.05:m:437,434;14.1:m:437,494;14.2:m:437,545'
+          run swipe SIMCTL_CHILD_YTM_SMOKE='daft punk get lucky' SIMCTL_CHILD_YTM_QUEUE=1 SIMCTL_CHILD_YTM_SCRIPT='12:d:330,410;12.05:m:300,411;12.1:m:240,412;12.2:m:190,412;12.3:u:180,412;14:d:370,348;14.05:m:370,374;14.1:m:370,422;14.2:m:370,472'
           sleep 18; shot 16-queue-drag; stop
           # A song 40 s before its end; it ends with the app in the background, and the next starts.
           run play SIMCTL_CHILD_YTM_SMOKE=id:dQw4w9WgXcQ,dQw4w9WgXcQ,dQw4w9WgXcQ SIMCTL_CHILD_YTM_SEEK=172

@@ -44,11 +44,19 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
         }
         for src in FILES[i].1 {
             // A test checks every file reads cleanly; a mistake still keeps the messages around it.
-            let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
+            let resource = FluentResource::try_new(on_device(src)).unwrap_or_else(|(resource, _)| resource);
             let _ = bundle.add_resource(resource);
         }
         bundle
     }))
+}
+
+/// The English words were written for a computer: on a phone or a tablet they're about that.
+fn on_device(src: &str) -> String {
+    if !cfg!(target_os = "ios") && std::env::var_os("YTM_PHONE").is_none() {
+        return src.to_owned();
+    }
+    ["this computer", "this PC", "your computer"].into_iter().fold(src.replace("This computer", "This device"), |s, was| s.replace(was, &was.replace("computer", "device").replace("PC", "device")))
 }
 
 /// The message `id` in `lang`, else in English.

@@ -1517,6 +1517,14 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
+        self.prev_song();
+    }
+
+    /// The song before, however far this one is: pulled into sight, it's that one that's wanted.
+    pub(super) fn prev_song(&mut self) {
+        if self.jam.guest() {
+            return jam::request(self, crate::jam::Cmd::Prev);
+        }
         if self.queue.back_past(&self.hidden_tracks) {
             self.play_current();
         }

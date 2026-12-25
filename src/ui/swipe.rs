@@ -156,7 +156,7 @@ pub fn stop_list(ui: &Ui) {
 
 /// Which way a finger set out once it has gone `d`: `Some(true)` for sideways, and `None`
 /// while it isn't clear.
-fn sets_out(d: egui::Vec2) -> Option<bool> {
+pub fn sets_out(d: egui::Vec2) -> Option<bool> {
     (d.length() >= CLEAR).then_some(d.x.abs() > FLAT * d.y.abs())
 }
 

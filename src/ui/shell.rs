@@ -1189,15 +1189,6 @@ fn search_box_layout(
     (box_left - left_edge, width)
 }
 
-/// What `add` draws, where a phone's top row has it, gone as far as the search box has opened
-/// over it (`at`), or else where `ui` is up to.
-fn row_button(ui: &mut Ui, at: Option<(Rect, f32)>, add: impl FnOnce(&mut Ui) -> egui::Response) -> egui::Response {
-    let Some((r, typing)) = at else { return add(ui) };
-    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-    ui.multiply_opacity(1.0 - typing);
-    add(&mut ui)
-}
-
 /// The least blur behind a frosted top row, in points: any less and song rows scrolled under
 /// the back and forward buttons stay sharp enough to read through them.
 const MIN_TOP_BLUR: f32 = 24.0;
@@ -1278,13 +1269,6 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        // On a phone held upright each has its own place in the row.
-        let spots = phone::upright(ui.ctx()).then(|| {
-            let typing = theme::anim_bool(ui.ctx(), "search-typing", app.search_focused, 0.2);
-            let room = vec2(ui.available_width() - phone::page_margins(ui.ctx())[1], search_h.max(36.0));
-            let (row, _) = ui.allocate_exact_size(room, Sense::hover());
-            (phone::TopRow::new(ui.ctx().content_rect().x_range(), row, app.centered_search_bar, typing), typing)
-        });
         // Clear of macOS's traffic lights, should the row start under them.
         let gap = super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0);
         if gap > 0.0 {
@@ -1306,19 +1290,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
-        let back = row_button(ui, spots.map(|(s, typing)| (s.back, typing)), |ui| icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false));
+        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
         if back.clicked() {
             app.nav_back(ui.ctx());
         }
-        if row_button(ui, spots.map(|(s, typing)| (s.forward, typing)), |ui| icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false)).clicked() {
+        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
             app.nav_forward();
         }
-        // On a phone the spinner's in its place: there's no other room.
-        if let Some((s, typing)) = spots.filter(|_| app.loading) {
-            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(s.refresh).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)));
-            ui.multiply_opacity(1.0 - typing);
-            widgets::loader(&mut ui);
-        } else if row_button(ui, spots.map(|(s, typing)| (s.refresh, typing)), refresh_button).clicked() {
+        if refresh_button(ui).clicked() {
             app.refresh();
         }
         if show_logo && cfg!(target_os = "macos") {
@@ -1343,13 +1322,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             ui.add_space(lead);
         }
         // Anywhere on the pill focuses the box, not just on the text area inside it.
-        let (rect, field) = match spots {
-            Some((s, _)) => {
-                let rect = Rect::from_center_size(s.search.center(), vec2(s.search.width(), sl.height.max(30.0)));
-                (rect, ui.interact(rect, ui.scope_id().with("search-field"), Sense::click()))
-            }
-            None => ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click()),
-        };
+        let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
         // Where the box is, for the drag areas drawn behind it next pass: a drag that starts
         // in it selects text, and never moves the window.
         super::titlebar::set_search_box(ui.ctx(), rect);
@@ -1401,53 +1374,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
         let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
-        // Up and Down walk the suggestions (past either end back to what was typed). Taken
-        // before the box sees them, where they'd move the caret. Only bare arrows (Shift
-        // selects text), and only suggestions for what's typed now, not ones still being replaced.
-        let fresh = app.suggestions.0 == app.search_text.trim();
-        let n = if fresh { app.suggestions.1.len() + app.suggestions.2.len() } else { 0 };
-        if app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
-            ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-                    app.suggest_sel = match app.suggest_sel {
-                        None => Some(0),
-                        Some(s) if s + 1 < n => Some(s + 1),
-                        Some(_) => None,
-                    };
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                    app.suggest_sel = match app.suggest_sel {
-                        None => Some(n - 1),
-                        Some(0) => None,
-                        Some(s) => Some(s - 1),
-                    };
-                }
-            });
-        }
-        // A link pasted in takes the box, rather than join what's in it.
-        if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
-            app.search_text.clear();
-        }
         let hint = if app.show_podcasts { crate::tr!("nav-search-podcasts") } else { crate::tr!("nav-search-music") };
-        // Less of it where it's in the way of all of it: a phone's box, before it's typed in.
-        let whole = spots.is_none() || ui.painter().layout_no_wrap(hint.to_owned(), theme::regular(15.0), Color32::PLACEHOLDER).size().x <= inner.width();
-        let edit = ui.put(
-            inner,
-            egui::TextEdit::singleline(&mut app.search_text)
-                .hint_text(egui::RichText::new(if whole { hint } else { crate::tr!("settings-search") }).color(theme::text_faint()))
-                .font(theme::regular(15.0))
-                .frame(egui::Frame::NONE)
-                .align(egui::Align2::LEFT_CENTER)
-                .desired_width(inner.width()),
-        ).accessible_name(hint);
+        let edit = search_edit(app, ui, inner, hint, 15.0);
         app.search_rect = Some(rect);
-        if std::mem::take(&mut app.search_refocus) {
-            edit.request_focus();
-        }
-        app.search_focused = edit.has_focus();
-        if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
-            app.suggest_due = Some(ui.input(|i| i.time));
-        }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
         let busy = app.recognize.busy();
         let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
@@ -1471,47 +1400,15 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             }
             icon_at(ui, x.center(), icon::X, 16.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
             if resp.clicked() {
-                app.search_text.clear();
-                app.suggestions = Default::default();
-                app.suggest_sel = None;
-                app.suggest_due = Some(ui.input(|i| i.time));
+                search_cleared(app, ui);
                 edit.request_focus();
             }
         }
         if field.clicked() || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F)) {
             edit.request_focus();
         }
-        if edit.changed() {
-            app.suggest_sel = None;
-            let now = ui.input(|i| i.time);
-            app.suggest_due = Some(now + 0.22);
-            if app.search_text.trim().is_empty() {
-                app.suggestions = Default::default();
-            }
-        }
-        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            let sel = app.suggest_sel.filter(|_| fresh);
-            let hit = sel.and_then(|s| s.checked_sub(app.suggestions.1.len())).and_then(|h| app.suggestions.2.get(h)).map(|c| c.target.clone());
-            let picked = sel.and_then(|s| app.suggestions.1.get(s)).map(|s| s.text.clone());
-            let q = picked.unwrap_or_else(|| app.search_text.trim().to_owned());
-            if let Some(target) = hit {
-                app.suggestions = Default::default();
-                app.actions.push(Action::Open(target));
-            } else if let Some(link) = link::parse(&q) {
-                // As it was with Enter, not since.
-                let shift = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
-                app.actions.push(Action::OpenLink(link, shift));
-            } else if !q.is_empty() {
-                app.suggestions = Default::default();
-                app.actions.push(Action::Go(Page::Search(q)));
-            }
-        }
+        search_typed(app, ui, &edit);
 
-        if let Some((s, _)) = spots {
-            let resp = ui.interact(s.account, ui.scope_id().with("account"), Sense::click());
-            account_button(app, ui, s.account, resp, 18.0);
-            return back.rect;
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
             if !in_notch {
@@ -1527,27 +1424,121 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     }).inner
 }
 
+/// The words of the search box, in `inner`: what's typed in it, and the arrow keys through
+/// what that suggests.
+pub(super) fn search_edit(app: &mut App, ui: &mut Ui, inner: Rect, hint: &str, px: f32) -> egui::Response {
+    // Up and Down walk the suggestions (past either end back to what was typed). Taken
+    // before the box sees them, where they'd move the caret. Only bare arrows (Shift
+    // selects text), and only suggestions for what's typed now, not ones still being replaced.
+    let fresh = app.suggestions.0 == app.search_text.trim();
+    let n = if fresh { app.suggestions.1.len() + app.suggestions.2.len() } else { 0 };
+    if app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
+        ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                app.suggest_sel = match app.suggest_sel {
+                    None => Some(0),
+                    Some(s) if s + 1 < n => Some(s + 1),
+                    Some(_) => None,
+                };
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                app.suggest_sel = match app.suggest_sel {
+                    None => Some(n - 1),
+                    Some(0) => None,
+                    Some(s) => Some(s - 1),
+                };
+            }
+        });
+    }
+    // A link pasted in takes the box, rather than join what's in it.
+    if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
+        app.search_text.clear();
+    }
+    let edit = ui.put(
+        inner,
+        egui::TextEdit::singleline(&mut app.search_text)
+            .hint_text(egui::RichText::new(hint).color(theme::text_faint()))
+            .font(theme::regular(px))
+            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER)
+            .desired_width(inner.width()),
+    ).accessible_name(hint);
+    if std::mem::take(&mut app.search_refocus) {
+        edit.request_focus();
+    }
+    app.search_focused = edit.has_focus();
+    if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
+        app.suggest_due = Some(ui.input(|i| i.time));
+    }
+    edit
+}
+
+/// What typing in the box, and Enter in it, does: suggestions for what's there now, and the
+/// search or whatever was picked.
+pub(super) fn search_typed(app: &mut App, ui: &Ui, edit: &egui::Response) {
+    if edit.changed() {
+        app.suggest_sel = None;
+        let now = ui.input(|i| i.time);
+        app.suggest_due = Some(now + 0.22);
+        if app.search_text.trim().is_empty() {
+            app.suggestions = Default::default();
+        }
+    }
+    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        let fresh = app.suggestions.0 == app.search_text.trim();
+        let sel = app.suggest_sel.filter(|_| fresh);
+        let hit = sel.and_then(|s| s.checked_sub(app.suggestions.1.len())).and_then(|h| app.suggestions.2.get(h)).map(|c| c.target.clone());
+        let picked = sel.and_then(|s| app.suggestions.1.get(s)).map(|s| s.text.clone());
+        let q = picked.unwrap_or_else(|| app.search_text.trim().to_owned());
+        if let Some(target) = hit {
+            app.suggestions = Default::default();
+            app.actions.push(Action::Open(target));
+        } else if let Some(link) = link::parse(&q) {
+            // As it was with Enter, not since.
+            let shift = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
+            app.actions.push(Action::OpenLink(link, shift));
+        } else if !q.is_empty() {
+            app.suggestions = Default::default();
+            app.actions.push(Action::Go(Page::Search(q)));
+        }
+    }
+}
+
+/// The box is empty again, and still being typed in.
+pub(super) fn search_cleared(app: &mut App, ui: &Ui) {
+    app.search_text.clear();
+    app.suggestions = Default::default();
+    app.suggest_sel = None;
+    app.suggest_due = Some(ui.input(|i| i.time));
+}
+
 /// The account button: the picture, or the name's first letter, or a person when signed
 /// out, `radius` round in `r`; to the account's settings when clicked.
 fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, radius: f32) {
     let resp = named(resp, crate::tr!("settings-account")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
-    let scale = radius / 18.0;
-    if app.logged_in {
-        ui.painter().circle_filled(r.center(), radius, theme::lerp_color(app.accent_color(), Color32::BLACK, 0.35));
-        if let Some(avatar) = &app.account_avatar {
-            widgets::paint_remote(ui, avatar, r, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else {
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, initial, theme::bold(16.0 * scale), Color32::WHITE);
-        }
-    } else {
-        ui.painter().circle_filled(r.center(), radius, theme::glass(0.12));
-        icon_at(ui, r.center(), icon::USER, 18.0 * scale.max(0.75), theme::text_dim());
-    }
+    paint_avatar(app, ui, r.center(), radius);
     if resp.clicked() {
         app.settings_tab = super::pages::SettingsTab::Account;
         app.settings_page = true;
         app.actions.push(Action::Go(Page::Settings));
+    }
+}
+
+/// The account's picture, or the name's first letter, or a person when signed out.
+pub(super) fn paint_avatar(app: &App, ui: &Ui, center: egui::Pos2, radius: f32) {
+    let scale = radius / 18.0;
+    if app.logged_in {
+        ui.painter().circle_filled(center, radius, theme::lerp_color(app.accent_color(), Color32::BLACK, 0.35));
+        if let Some(avatar) = &app.account_avatar {
+            let r = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+            widgets::paint_remote(ui, avatar, r, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
+            ui.painter().text(center, Align2::CENTER_CENTER, initial, theme::bold(16.0 * scale), Color32::WHITE);
+        }
+    } else {
+        ui.painter().circle_filled(center, radius, theme::glass(0.12));
+        icon_at(ui, center, icon::USER, 18.0 * scale.max(0.75), theme::text_dim());
     }
 }
 
@@ -1712,12 +1703,12 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Whether the dropdown has anything to show.
-fn suggesting_any(app: &App) -> bool {
+pub(super) fn suggesting_any(app: &App) -> bool {
     !app.suggestions.1.is_empty() || !app.suggestions.2.is_empty() || link::parse(&app.search_text).is_some()
 }
 
 /// In place of suggestions, what Enter does with a link in the search box.
-fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
+pub(super) fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let hint = crate::tr!("link-queue-hint");
     let item_radius = app.look().app.search_look.item_radius;
     let resp = match app.link_preview.as_ref().filter(|(l, _)| *l == link).map(|(_, song)| song.as_ref()) {
@@ -1833,7 +1824,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
 
 /// The line under a suggested row's title. Songs, videos and albums come with theirs
 /// ("Song • Daft Punk • 401M plays"); an artist's gives only its audience.
-fn hit_line(c: &crate::model::Card) -> String {
+pub(super) fn hit_line(c: &crate::model::Card) -> String {
     match &c.target {
         Target::Artist(_) if c.subtitle.is_empty() || c.subtitle == "Artist" => crate::tr!("ui-artist").to_string(),
         Target::Artist(_) => format!("{} • {}", crate::tr!("ui-artist"), c.subtitle),
@@ -1842,7 +1833,7 @@ fn hit_line(c: &crate::model::Card) -> String {
 }
 
 /// A suggestion with what's typed in bold and the rest dimmed, as on music.youtube.com.
-fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
+pub(super) fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
     let n = text.chars().zip(typed.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count();
     let split = if n == typed.chars().count() { text.char_indices().nth(n).map_or(text.len(), |(i, _)| i) } else { 0 };
     let (bold, rest) = text.split_at(split);
@@ -1919,7 +1910,7 @@ fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = S
 
 /// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
 /// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
-fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
+pub(super) fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
     let name = crate::tr!("settings-playback-speed");
@@ -1949,7 +1940,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         use super::pages as p;
         use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
         widgets::menu_body(ui, 248.0);
-        let pad = 10.0;
+        let pad = if phone::menu::on(ui) { phone::SIDE } else { 10.0 };
         ui.add_space(6.0);
         if jam {
             ui.horizontal(|ui| {
@@ -1999,13 +1990,13 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
 
 /// One of the speed card's sliders: its name and value over it.
 fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, f32, f32), home: f32) {
-    let pad = 10.0;
+    let pad = if phone::menu::on(ui) { phone::SIDE } else { 10.0 };
     ui.horizontal(|ui| {
         ui.add_space(pad);
-        ui.label(egui::RichText::new(name).font(theme::semibold(13.5)).color(theme::text()));
+        ui.label(egui::RichText::new(name).font(theme::semibold(phone::menu::text(ui, 13.5))).color(theme::text()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(pad);
-            ui.label(egui::RichText::new(value).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.label(egui::RichText::new(value).font(theme::regular(phone::menu::text(ui, 13.0))).color(theme::text_dim()));
         });
     });
     ui.horizontal(|ui| {
@@ -3492,6 +3483,9 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
         ctx.viewport_rect().bottom() - super::queue_sheet::buttons_height(ctx) - 14.0
     } else if screen.height() < 200.0 {
         screen.center().y + 22.0
+    } else if app.phone.on {
+        // Over the card and the tabs, or now playing's last line.
+        screen.bottom() - if app.np_open { super::phone::player::FOOT } else { app.phone.foot } - 10.0
     } else {
         screen.bottom() - 104.0
     };
@@ -3524,7 +3518,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                     ui.set_max_width(520.0);
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
-                        ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
+                        if phone::upright(ctx) {
+                            // As many lines as it takes, beside its button.
+                            let room = screen.width() - 60.0 - if undo { 70.0 } else if folder.is_some() { 110.0 } else { 0.0 };
+                            let g = widgets::galley_wrapped(ui, &msg, theme::regular(14.0), color, room, 4);
+                            let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                            ui.painter().galley(r.min, g, color);
+                        } else {
+                            ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
+                        }
                         // A link-like button after the message: Undo, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
                             ui.add_space(10.0);

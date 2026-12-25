@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var, phone};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -590,6 +590,14 @@ impl App {
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
                     self.lyrics_extras = Some((video_id, source, target, extras));
+                }
+            }
+            // The colour of an album's or a playlist's page on a phone.
+            Resp::Art { key, art } if key.starts_with(phone::tile::PAGE_ART) => {
+                if let Some((id, color)) = &mut self.phone.tint
+                    && key[phone::tile::PAGE_ART.len()..] == **id
+                {
+                    *color = art.map(|a| a.accent);
                 }
             }
             Resp::Art { key, art } => {

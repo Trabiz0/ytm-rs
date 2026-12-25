@@ -388,12 +388,18 @@ pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0
 
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
+    path(ui, d, 2.0, center, size, color);
+}
+
+/// A path in Lucide's box of 24 units, its lines `stroke` wide; 0 fills it.
+pub fn path(ui: &Ui, d: &'static str, stroke: f32, center: Pos2, size: f32, color: Color32) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    static ICONS: OnceLock<Mutex<HashMap<&'static str, &'static crate::preset::VectorIcon>>> = OnceLock::new();
-    let icon = *ICONS.get_or_init(Mutex::default).lock().unwrap().entry(d).or_insert_with(|| {
-        Box::leak(Box::new(crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: d.to_owned(), flip: false, stroke: 2.0 }))
+    type Icons = HashMap<(&'static str, u32), &'static crate::preset::VectorIcon>;
+    static ICONS: OnceLock<Mutex<Icons>> = OnceLock::new();
+    let icon = *ICONS.get_or_init(Mutex::default).lock().unwrap().entry((d, stroke.to_bits())).or_insert_with(|| {
+        Box::leak(Box::new(crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: d.to_owned(), flip: false, stroke }))
     });
     paint_icon(ui, "lucide", icon, center, size, color);
 }

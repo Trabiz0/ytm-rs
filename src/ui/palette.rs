@@ -7,7 +7,7 @@ use crate::model::{Target, Thumb, Track};
 use crate::theme::{self, icon};
 
 use super::pages::SettingsTab;
-use super::{Action, App, LibTab, Page, Repeat, START_PAGES, jam, notes, start_page, widgets};
+use super::{Action, App, LibTab, Page, Repeat, START_PAGES, jam, notes, phone, start_page, widgets};
 
 /// How many commands run lately rank higher.
 const RECENT: usize = 8;
@@ -565,6 +565,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     let (up, down, enter, esc, enter_started) = std::mem::take(&mut p.keys);
     let screen = ctx.content_rect();
     widgets::modal_extras(ctx, id());
+    phone::shade_edges(ctx, id(), theme::shade(0.45));
     let area = egui::Modal::default_area(id()).anchor(Align2::CENTER_TOP, vec2(0.0, (screen.height() * 0.12).max(24.0)));
     let modal = egui::Modal::new(id()).area(area).frame(notes::surface()).backdrop_color(theme::shade(0.45)).show(ctx, |ui| {
         ui.set_width(560.0_f32.min(screen.width() - 32.0));

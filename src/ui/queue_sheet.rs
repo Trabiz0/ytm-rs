@@ -11,26 +11,26 @@ use egui::{Color32, Context, CornerRadius, Id, LayerId, Order, Pos2, Rangef, Rec
 
 use super::phone::{self, Tap};
 use super::queue::{Entry, Queue, Repeat};
-use super::swipe::{self, GREEN, Side, Swiped};
+use super::swipe::{self, Side, Swiped};
 use super::widgets::{self, icon_at, named};
 use super::{Action, App, LibTab, Page, vector};
 use crate::model::Target;
 use crate::theme::{self, icon};
 
-const ROW: f32 = 70.0;
-const COVER: f32 = 54.0;
+const ROW: f32 = 62.0;
+const COVER: f32 = 48.0;
 /// The heading over autoplay's songs.
-const NEXT_UP: f32 = 54.0;
+const NEXT_UP: f32 = 48.0;
 /// Room under the last row, which fades out above the buttons.
-const FOOT: f32 = 30.0;
+const FOOT: f32 = 28.0;
 /// In from the sheet's sides.
-const PAD: f32 = 18.0;
+const PAD: f32 = 16.0;
 /// The sheet's top, above the list, and how much of that is the line under the title.
-const HEAD: f32 = 106.0;
-const FROM: f32 = 26.0;
+const HEAD: f32 = 96.0;
+const FROM: f32 = 24.0;
 /// How much of a row's end is its bars'.
-const BARS: f32 = 62.0;
-const BUTTONS: f32 = 66.0;
+const BARS: f32 = 56.0;
+const BUTTONS: f32 = 60.0;
 /// How fast rows glide to their places: the share of the way left a second, as a rate.
 const GLIDE: f32 = 18.0;
 /// How long a row that joins takes to show, seconds.
@@ -225,8 +225,7 @@ impl QueueSheet {
     }
 
     fn contents(&mut self, app: &mut App, ui: &mut Ui, sheet: Rect, fill: Color32, now: f64) {
-        // On the white of a light theme it's darkened until it reads.
-        let green = theme::deepen(GREEN, fill, if theme::light() { 3.0 } else { 1.0 });
+        let accent = app.accent_color();
         // Where it plays from, if that's somewhere: also while a song added by hand does, which
         // it only comes between.
         let from = app.playing_from().or_else(|| {
@@ -243,7 +242,7 @@ impl QueueSheet {
         {
             self.pull_from(ui.ctx(), at.y, since);
         }
-        self.heading(app, ui, head, green, from);
+        self.heading(app, ui, head, accent, from);
         let buttons = buttons(sheet, ui.ctx());
         let mut body = Rect::from_min_max(pos2(sheet.left(), head.bottom()), pos2(sheet.right(), buttons.top() - 4.0));
         if app.jam.is_host() {
@@ -255,18 +254,18 @@ impl QueueSheet {
             app.queue.sel.clear();
             ui.painter().text(body.center(), egui::Align2::CENTER_CENTER, crate::tr!("ui-empty-queue"), theme::regular(16.0), theme::text_dim());
         } else {
-            self.songs(app, ui, body, fill, green, now);
+            self.songs(app, ui, body, fill, accent, now);
         }
         let fade = body.with_min_y(body.bottom() - FOOT);
         super::shell::vgradient(ui.painter(), fade, Color32::TRANSPARENT, fill);
         // The buttons change places with those for the picks.
-        if app.queue.sel.on { pick_buttons(app, ui, buttons) } else { self.play_buttons(app, ui, buttons, green) }
+        if app.queue.sel.on { pick_buttons(app, ui, buttons) } else { self.play_buttons(app, ui, buttons, accent) }
     }
 
-    fn heading(&mut self, app: &mut App, ui: &mut Ui, head: Rect, green: Color32, from: Option<(&'static str, String, Target)>) {
-        let bar = Rect::from_center_size(pos2(head.center().x, head.top() + 11.0), vec2(42.0, 4.5));
-        ui.painter().rect_filled(bar, 3.0, theme::glass(0.28));
-        let (left, cy) = (head.left() + PAD, head.top() + 46.0);
+    fn heading(&mut self, app: &mut App, ui: &mut Ui, head: Rect, accent: Color32, from: Option<(&'static str, String, Target)>) {
+        let bar = Rect::from_center_size(pos2(head.center().x, head.top() + 10.0), vec2(38.0, 4.0));
+        ui.painter().rect_filled(bar, 2.0, theme::glass(0.28));
+        let (left, cy) = (head.left() + PAD, head.top() + 41.0);
         let mut right = head.right() - PAD;
         let picking = app.queue.sel.on;
         if picking {
@@ -294,16 +293,16 @@ impl QueueSheet {
             }
         }
         let title = if picking { crate::tr!("queue-edit") } else { crate::tr!("ui-queue") };
-        widgets::text_at_elided(ui, pos2(left, cy - 17.0), title, theme::bold(27.0), theme::text(), right - left);
-        let under = pos2(left, head.top() + 73.0);
+        widgets::text_at_elided(ui, pos2(left, cy - 14.5), title, theme::bold(23.0), theme::text(), right - left);
+        let under = pos2(left, head.top() + 65.0);
         let width = head.right() - PAD - left;
         if picking {
             let count = app.queue.sel.rows.len();
             let text = if count == 0 { crate::tr!("ui-select-songs").to_owned() } else { crate::tr!("ui-selected-count", count = count) };
-            widgets::text_at_elided(ui, under, &text, theme::semibold(15.0), if count == 0 { theme::text_dim() } else { green }, width);
+            widgets::text_at_elided(ui, under, &text, theme::semibold(14.0), if count == 0 { theme::text_dim() } else { accent }, width);
         } else if let Some((label, name, target)) = from {
-            let (l, _) = widgets::text_at_elided(ui, under, label, theme::regular(15.0), theme::text_dim(), width);
-            let (r, _) = widgets::text_at_elided(ui, pos2(l.right() + 6.0, under.y), &name, theme::semibold(15.0), theme::text(), width - l.width() - 6.0);
+            let (l, _) = widgets::text_at_elided(ui, under, label, theme::regular(14.0), theme::text_dim(), width);
+            let (r, _) = widgets::text_at_elided(ui, pos2(l.right() + 6.0, under.y), &name, theme::semibold(14.0), theme::text(), width - l.width() - 6.0);
             if named(ui.interact(r.expand2(vec2(4.0, 8.0)), layer().id.with("from"), Sense::click()), &name).clicked() {
                 app.queue_open = false;
                 // Liked Music is Library › Songs, where it was played from.
@@ -313,7 +312,7 @@ impl QueueSheet {
         }
     }
 
-    fn songs(&mut self, app: &mut App, ui: &mut Ui, body: Rect, fill: Color32, green: Color32, now: f64) {
+    fn songs(&mut self, app: &mut App, ui: &mut Ui, body: Rect, fill: Color32, accent: Color32, now: f64) {
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
         let lists = &app.lists;
         let seen = Seen {
@@ -321,7 +320,7 @@ impl QueueSheet {
             now,
             playing: app.playing(),
             loading: app.loading(),
-            green,
+            accent,
             fill,
             liked: &app.liked,
             hidden: &app.hidden_tracks,
@@ -340,14 +339,14 @@ impl QueueSheet {
         }
     }
 
-    fn play_buttons(&mut self, app: &mut App, ui: &mut Ui, at: Rect, green: Color32) {
+    fn play_buttons(&mut self, app: &mut App, ui: &mut Ui, at: Rect, accent: Color32) {
         // Not in a jam: pausing would pause everyone in it.
         let timer = !app.jam.active();
         let n = 2 + usize::from(timer);
         let gap = 10.0;
         let w = (at.width() - gap * (n - 1) as f32) / n as f32;
         let slot = |i: usize| Rect::from_min_size(at.min + vec2(i as f32 * (w + gap), 0.0), vec2(w, at.height()));
-        let on = |on: bool| if on { green } else { theme::text() };
+        let on = |on: bool| if on { accent } else { theme::text() };
         let shuffled = app.queue.shuffled();
         let c = on(shuffled);
         if button(ui, slot(0), "shuffle", crate::tr!("ui-shuffle"), c, |ui, p| icon_at(ui, p, icon::SHUFFLE, 22.0, c)).clicked() {
@@ -387,11 +386,11 @@ fn songs_to_pick(q: &Queue) -> usize {
 /// A small rounded button that ends at `right`, which moves on to where the next one ends.
 /// Whether it was tapped.
 fn pill(ui: &Ui, right: &mut f32, cy: f32, text: &str) -> bool {
-    let g = widgets::galley(ui, text, theme::semibold(15.0), theme::text(), 180.0);
-    let r = Rect::from_min_max(pos2(*right - g.size().x - 32.0, cy - 18.0), pos2(*right, cy + 18.0));
+    let g = widgets::galley(ui, text, theme::semibold(14.0), theme::text(), 180.0);
+    let r = Rect::from_min_max(pos2(*right - g.size().x - 28.0, cy - 16.0), pos2(*right, cy + 16.0));
     *right = r.left() - 8.0;
     let resp = named(ui.interact(r.expand2(vec2(3.0, 5.0)), layer().id.with(("pill", text)), Sense::click()), text);
-    ui.painter().rect_filled(r, 18.0, theme::glass(if resp.is_pointer_button_down_on() { 0.22 } else { 0.12 }));
+    ui.painter().rect_filled(r, 16.0, theme::glass(if resp.is_pointer_button_down_on() { 0.22 } else { 0.12 }));
     ui.painter().galley(r.center() - g.size() / 2.0, g, theme::text());
     resp.clicked()
 }
@@ -400,9 +399,9 @@ fn pill(ui: &Ui, right: &mut f32, cy: f32, text: &str) -> bool {
 fn button(ui: &Ui, r: Rect, key: &str, label: &str, color: Color32, icon: impl FnOnce(&Ui, Pos2)) -> Response {
     let resp = named(ui.interact(r, layer().id.with(key), Sense::click()), label);
     ui.painter().rect_filled(r, 12.0, theme::glass(if resp.is_pointer_button_down_on() { 0.18 } else { 0.1 }));
-    icon(ui, pos2(r.center().x, r.top() + 24.0));
-    let g = widgets::galley(ui, label, theme::semibold(13.5), color, r.width() - 12.0);
-    ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.bottom() - 9.0 - g.size().y), g, color);
+    icon(ui, pos2(r.center().x, r.top() + 22.0));
+    let g = widgets::galley(ui, label, theme::semibold(12.5), color, r.width() - 12.0);
+    ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.bottom() - 8.0 - g.size().y), g, color);
     resp
 }
 
@@ -535,7 +534,7 @@ struct Seen<'a> {
     now: f64,
     playing: bool,
     loading: bool,
-    green: Color32,
+    accent: Color32,
     /// The sheet's own colour.
     fill: Color32,
     liked: &'a HashSet<String>,
@@ -718,7 +717,7 @@ impl List {
         if let Some(y) = self.next_up {
             let at = pos2(all.left() + PAD, top + y);
             ui.painter().hline(Rangef::new(at.x, all.right() - PAD), at.y + 9.0, Stroke::new(1.0, theme::glass_panel(0.12)));
-            widgets::text_at_elided(ui, at + vec2(0.0, 23.0), crate::tr!("queue-next-up"), theme::semibold(15.0), theme::text_dim(), all.width() - 2.0 * PAD);
+            widgets::text_at_elided(ui, at + vec2(0.0, 20.0), crate::tr!("queue-next-up"), theme::semibold(14.0), theme::text_dim(), all.width() - 2.0 * PAD);
         }
 
         let mut picked = None;
@@ -887,26 +886,26 @@ fn paint(ui: &mut Ui, e: &Entry, rect: Rect, seen: &Seen, o: Row) {
         // The song playing stays where it is: nothing to pick it for.
         if !o.current {
             let on = seen.queue.sel.rows.iter().any(|&i| seen.queue.entries.get(i).is_some_and(|p| p.key == e.key));
-            circle(ui, pos2(x + 12.0 - 30.0 * (1.0 - seen.edit), cy), on, seen.edit);
+            circle(ui, pos2(x + 12.0 - 30.0 * (1.0 - seen.edit), cy), on, seen.accent, seen.edit);
         }
         x += 40.0 * seen.edit;
     }
     let cover = Rect::from_min_size(pos2(x, cy - COVER / 2.0), Vec2::splat(COVER));
     widgets::paint_song_cover(ui, cover, t, theme::thumb_radius().min(6.0));
-    x = cover.right() + 14.0;
+    x = cover.right() + 12.0;
     let end = rect.right() - if o.current || o.bars { BARS } else { PAD };
-    let title = pos2(if o.current { x + 25.0 } else { x }, cy - 22.0);
+    let title = pos2(if o.current { x + 24.0 } else { x }, cy - 20.0);
     if o.current {
-        widgets::equalizer(ui, Rect::from_min_size(pos2(x, title.y + 3.0), vec2(17.0, 14.5)), seen.now, seen.playing, seen.green);
+        widgets::equalizer(ui, Rect::from_min_size(pos2(x, title.y + 3.0), vec2(16.0, 13.5)), seen.now, seen.playing, seen.accent);
     }
-    widgets::title_at_elided(ui, title, &t.title, t.explicit, theme::semibold(17.0), if o.current { seen.green } else { theme::text() }, end - title.x);
-    let line = cy + 2.5;
+    widgets::title_at_elided(ui, title, &t.title, t.explicit, theme::semibold(15.5), if o.current { seen.accent } else { theme::text() }, end - title.x);
+    let line = cy + 2.0;
     if e.added {
-        added_mark(ui, pos2(x, line + 2.0), seen.fill);
-        x += 22.0;
+        added_mark(ui, pos2(x, line + 1.0), seen.accent);
+        x += 21.0;
     }
     if crate::downloads::is_listed(t) {
-        widgets::download_mark(ui, x, line + 9.5, 1.0);
+        widgets::download_mark(ui, x, line + 8.5, 1.0);
         x += widgets::DOWNLOAD_MARK_W;
     }
     // A jam's songs say who added them, and Smart shuffle's say so.
@@ -920,32 +919,32 @@ fn paint(ui: &mut Ui, e: &Entry, rect: Rect, seen: &Seen, o: Row) {
         Some(by) => format!("{by} • {artists}"),
         None => artists,
     };
-    widgets::text_at_elided(ui, pos2(x, line), &text, theme::regular(15.0), theme::text_dim(), end - x);
+    widgets::text_at_elided(ui, pos2(x, line), &text, theme::regular(13.5), theme::text_dim(), end - x);
     if o.current {
-        play_button(ui, pos2(rect.right() - PAD - 20.0, cy), seen);
+        play_button(ui, pos2(rect.right() - PAD - 18.0, cy), seen);
     } else if o.bars {
-        let c = rect.right() - PAD - 12.0;
-        for dy in [-6.5, 0.0, 6.5] {
-            ui.painter().hline(Rangef::new(c - 11.0, c + 11.0), cy + dy, Stroke::new(2.2, theme::text_dim()));
+        let c = rect.right() - PAD - 11.0;
+        for dy in [-6.0, 0.0, 6.0] {
+            ui.painter().hline(Rangef::new(c - 10.0, c + 10.0), cy + dy, Stroke::new(2.0, theme::text_dim()));
         }
     }
 }
 
 /// The circle a song is picked by, on its left.
-fn circle(ui: &Ui, c: Pos2, on: bool, shows: f32) {
+fn circle(ui: &Ui, c: Pos2, on: bool, accent: Color32, shows: f32) {
     if on {
-        ui.painter().circle_filled(c, 12.5, theme::with_alpha(GREEN, shows));
-        icon_at(ui, c, icon::CHECK, 16.0, theme::with_alpha(Color32::BLACK, shows));
+        ui.painter().circle_filled(c, 12.5, theme::with_alpha(accent, shows));
+        icon_at(ui, c, icon::CHECK, 16.0, theme::with_alpha(theme::on_fill(accent), shows));
     } else {
         ui.painter().circle_stroke(c, 11.5, Stroke::new(1.8, theme::with_alpha(theme::text_dim(), shows)));
     }
 }
 
-/// The mark of a song added by hand: Spotify's queue icon, on green.
-fn added_mark(ui: &Ui, at: Pos2, ink: Color32) {
+/// The mark of a song added by hand: Spotify's queue icon, in the accent colour.
+fn added_mark(ui: &Ui, at: Pos2, accent: Color32) {
     let r = Rect::from_min_size(at, Vec2::splat(15.5));
-    ui.painter().rect_filled(r, 3.5, GREEN);
-    let ink = if theme::light() { Color32::WHITE } else { ink };
+    ui.painter().rect_filled(r, 3.5, accent);
+    let ink = theme::on_fill(accent);
     let x = Rangef::new(r.left() + 3.2, r.right() - 3.2);
     ui.painter().rect_stroke(Rect::from_x_y_ranges(x, Rangef::new(r.top() + 3.4, r.top() + 7.4)), 2.0, Stroke::new(1.3, ink), egui::StrokeKind::Middle);
     for y in [10.0, 12.6] {
@@ -1039,7 +1038,7 @@ mod tests {
                     s.head = HEAD;
                     *body = Rect::from_min_max(pos2(at.left(), at.top() + HEAD), pos2(at.right(), buttons(at, ui.ctx()).top()));
                     let none = HashSet::new();
-                    let seen = Seen { queue: q, now: time, playing: true, loading: false, green: GREEN, fill, liked: &none, hidden: &none, guest, own_row: &|_| None, edit: 0.0 };
+                    let seen = Seen { queue: q, now: time, playing: true, loading: false, accent: swipe::GREEN, fill, liked: &none, hidden: &none, guest, own_row: &|_| None, edit: 0.0 };
                     let mut inner = ui.new_child(UiBuilder::new().max_rect(*body));
                     inner.set_clip_rect(*body);
                     s.list.show(&mut inner, &seen, s.pull.is_some(), &mut acts);
@@ -1293,10 +1292,12 @@ mod tests {
         let to = p.sheet.list.held.unwrap().to;
         assert!(to > 15, "{to}");
         p.touch(TouchPhase::End, at);
-        assert_eq!(p.q.entries[to].track.id, "s3");
+        // It scrolls on in the frame that lets it go too.
+        let now = p.q.entries.iter().position(|e| e.track.id == "s3").unwrap();
+        assert!((to..=to + 1).contains(&now), "{now} {to}");
         // It's where it was let go, and nothing jumps.
-        let y = p.sheet.list.rows[&p.q.entries[to].key].y;
-        assert!((y - to as f32 * ROW).abs() < ROW, "{y}");
+        let y = p.sheet.list.rows[&p.q.entries[now].key].y;
+        assert!((y - now as f32 * ROW).abs() < ROW, "{y}");
     }
 
     #[test]

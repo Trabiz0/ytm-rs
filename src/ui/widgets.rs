@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
-use super::Action;
+use super::{Action, phone};
 use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
@@ -1116,6 +1116,11 @@ fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f3
     cover_px_shown(ui, rect, thumbs, radius, zoom, px, true);
 }
 
+/// A widescreen cover fetched for `px` pixels across, whatever it's drawn at.
+pub fn paint_cover_wide_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, px: u32) {
+    cover_px_shown(ui, rect, thumbs, radius, 1.0, px, true);
+}
+
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
         return true;
@@ -1452,6 +1457,7 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
         Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
+            phone::menu::card_head(ui, c);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
                 acts.push(Action::PlayCollection(t.clone(), false));
             }
@@ -1466,7 +1472,8 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                     acts.push(Action::QueueCollection(t.clone(), false));
                 }
             }
-            if menu_action(ui, None, crate::tr!("settings-open")) {
+            // A tap opens it; a phone's menu says only what else there is.
+            if !phone::menu::on(ui) && menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
             }
             if let Target::Album(id) = t
@@ -1496,13 +1503,14 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                 if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
                     acts.push(Action::Pin(id.clone(), !pinned));
                 }
-                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
+                // A phone held upright has no sidebar.
+                if !phone::menu::on(ui) && menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
                     acts.push(Action::HideInSidebar(id.clone(), !hidden));
                 }
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);
-                if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+                if copy_link(ui) {
                     acts.push(Action::Share(t.clone()));
                 }
             }
@@ -1586,11 +1594,28 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     }
 }
 
+/// A dialog in the middle of the screen, in the theme's look, over everything, which it
+/// darkens; on a phone in the middle of what the keyboard leaves.
+pub fn dialog(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let shade = theme::shade(0.55);
+    modal_extras(ctx, id);
+    phone::shade_edges(ctx, id, shade);
+    let area = egui::Modal::default_area(id).anchor(Align2::CENTER_CENTER, vec2(0.0, -phone::over_keys(ctx)));
+    egui::Modal::new(id).area(area).frame(super::notes::surface()).backdrop_color(shade)
+}
+
+/// `popup`, which `set` opens or closes, in the theme's look; on a phone it's a sheet.
+fn menu_of<'a>(resp: &Response, popup: egui::Popup<'a>, set: Option<egui::SetOpenCommand>) -> phone::menu::Menu<'a> {
+    if !phone::upright(&resp.ctx) {
+        let id = egui::Popup::default_response_id(resp);
+        popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
+    }
+    phone::menu::Menu::new(popup.frame(theme::menu_frame(&resp.ctx.global_style())).open_memory(set), set)
+}
+
 /// A button's menu, in the theme's look.
-pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    let id = egui::Popup::default_response_id(resp);
-    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
-    egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+pub fn menu_popup<'a>(resp: &Response) -> phone::menu::Menu<'a> {
+    menu_of(resp, egui::Popup::menu(resp), resp.clicked().then_some(egui::SetOpenCommand::Toggle))
 }
 
 /// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
@@ -1603,23 +1628,27 @@ pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> egui::Popup<'
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.
-pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
-    menu_popup(resp)
-        .open_memory(if resp.container_secondary_clicked() {
-            Some(egui::SetOpenCommand::Bool(true))
-        } else if resp.container_clicked() {
-            Some(egui::SetOpenCommand::Bool(false))
-        } else {
-            None
-        })
-        .at_pointer_fixed()
+pub fn right_click_menu<'a>(resp: &Response) -> phone::menu::Menu<'a> {
+    let set = if resp.container_secondary_clicked() || resp.long_touched() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if resp.container_clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    menu_of(resp, egui::Popup::menu(resp), set).at_pointer_fixed()
 }
 
 /// A right-click menu, in the theme's look.
-pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    let id = egui::Popup::default_response_id(resp);
-    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
-    egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+pub fn context_popup<'a>(resp: &Response) -> phone::menu::Menu<'a> {
+    let set = if resp.secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if resp.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    menu_of(resp, egui::Popup::context_menu(resp), set)
 }
 
 /// Sets up a menu or dropdown: `width` wide, or as wide as its widest [`menu_action`] or
@@ -1627,6 +1656,11 @@ pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
 /// picked for), with a small gap between rows so two highlights (picked and hovered)
 /// never run together.
 pub fn menu_body(ui: &mut Ui, width: f32) {
+    if phone::menu::on(ui) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        return;
+    }
     // A menu's first frame is egui's invisible sizing pass: there the rows widen the menu
     // themselves, so it is placed at its full width before it shows. After that, it takes
     // the widest the rows asked for in the frame before.
@@ -1643,6 +1677,9 @@ fn widest_id(ui: &Ui) -> egui::Id {
 
 /// A thin line between groups of menu rows.
 pub fn menu_divider(ui: &mut Ui) {
+    if phone::menu::on(ui) {
+        return phone::menu::line(ui);
+    }
     ui.add_space(5.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r.shrink2(vec2(8.0, 0.0)), 0.0, theme::glass_panel(0.08));
@@ -1653,9 +1690,22 @@ pub fn menu_action(ui: &mut Ui, glyph: Option<char>, label: &str) -> bool {
     menu_row(ui, glyph, label, true, None)
 }
 
+/// Copy link, with an icon of its own where the rows are big.
+pub fn copy_link(ui: &mut Ui) -> bool {
+    let glyph = phone::menu::on(ui).then_some(icon::LINK);
+    menu_action(ui, glyph, crate::tr!("ui-copy-link"))
+}
+
 /// A menu row for one of several choices (a Sort menu's orders), ticked when it's the one
 /// on. Looks like [`menu_action`]'s rows, the tick where their icons go.
 pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
+    if phone::menu::on(ui) {
+        let picked = phone::menu::choice(ui, label, None, on).clicked();
+        if picked {
+            ui.close();
+        }
+        return picked;
+    }
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
@@ -1676,6 +1726,9 @@ pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: imp
 pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::{MenuConfig, SubMenu};
     let id = SubMenu::id_from_widget_id(response.id);
+    if phone::menu::on(ui) {
+        return phone::menu::unfold(ui, response, id, contents);
+    }
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
     let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
@@ -1698,6 +1751,9 @@ pub(super) fn submenu_open(ui: &Ui, response: &Response) -> bool {
 
 /// Whether the submenu `id` is open: egui keeps that in the menu, not with its popups.
 fn submenu_open_id(ui: &Ui, id: egui::Id) -> bool {
+    if phone::menu::on(ui) {
+        return phone::menu::is_unfolded(ui, id);
+    }
     egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(id))
 }
 
@@ -1709,11 +1765,19 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 /// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
 /// that's open, has a chevron at its end, and isn't picked itself.
 fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
-    let m = crate::preset::active().app.menu_look;
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
+    let mut m = crate::preset::active().app.menu_look;
+    // On a phone's sheet: from edge to edge, big enough for a finger, and it stays put.
+    let sheet = phone::menu::on(ui);
+    if sheet {
+        (m.item_slide, m.row_slide, m.separator, m.icon_right, m.row_px) = (0.0, 0.0, 0.0, false, phone::menu::ROW);
+    }
+    let marked = glyph.is_some() || arrow || unlike.is_some();
+    let (icon_in, text_in, icon_size) = if sheet { (phone::SIDE + 11.0, if marked { phone::SIDE + 39.0 } else { phone::SIDE }, 21.0) } else { (19.0, 40.0, 16.0) };
+    let font = theme::regular(phone::menu::text(ui, 14.0));
+    let text = if sheet { galley(ui, label, font, theme::text(), ui.available_width() - text_in - 40.0) } else { ui.painter().layout_no_wrap(label.to_owned(), font, theme::text()) };
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
-    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let need = if sheet { 0.0 } else { text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0) };
     let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
     ui.ctx().data_mut(|d| {
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
@@ -1721,9 +1785,9 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let lit = response.hovered() || (opens && submenu_open(ui, &response));
+    let lit = if sheet { response.is_pointer_button_down_on() } else { response.hovered() || (opens && submenu_open(ui, &response)) };
     if lit {
-        ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
+        ui.painter().rect_filled(rect, if sheet { 0.0 } else { theme::menu_row_radius() }, theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
@@ -1737,21 +1801,25 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         0.0
     };
     let slide = slide + if m.row_slide > 0.0 { m.row_slide * theme::anim_bool(ui.ctx(), response.id.with("slide"), response.hovered(), 0.12) } else { 0.0 };
-    let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else { (rect.left() + 19.0 + slide, rect.left() + 40.0 + slide) };
+    let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else { (rect.left() + icon_in + slide, rect.left() + text_in + slide) };
     let gesture = unlike.map(|track| super::ratings::like_gesture(ui, &response, super::ratings::rating_id(track), true, None));
     if let Some(gesture) = &gesture {
-        super::ratings::unlike_heart(ui, pos2(icon_x, rect.center().y), 16.0, 1.0, color, color, gesture.progress);
+        super::ratings::unlike_heart(ui, pos2(icon_x, rect.center().y), icon_size, 1.0, color, color, gesture.progress);
         if gesture.hint {
             super::ratings::unlike_hint(ui, &response);
         }
     } else if let Some(glyph) = glyph {
-        icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        icon_at(ui, pos2(icon_x, rect.center().y), glyph, icon_size, color);
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
     ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
     if opens {
-        icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
+        if sheet {
+            phone::menu::arrow(ui, pos2(rect.right() - phone::SIDE - 7.0, rect.center().y), egui::containers::menu::SubMenu::id_from_widget_id(response.id));
+        } else {
+            icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
+        }
         return (response, false);
     }
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
@@ -1777,7 +1845,65 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
+    if phone::menu::on(ui) {
+        // The song, the first five as buttons side by side, and the rest under them.
+        phone::menu::song_head(ui, t);
+        song_action_icons(ui, t, liked, acts);
+        menu_divider(ui);
+        song_actions_rest(ui, t, album, queued, acts);
+        song_places(ui, t, remove, acts);
+        if crate::downloads::file_for(t).is_some() {
+            delete_download(ui, t, acts);
+        }
+        return;
+    }
     song_actions(ui, t, album, liked, remove, queued, acts);
+}
+
+/// In a song's menu, where it goes and doesn't: hidden, out of your playlist, in your library
+/// and on Listen again.
+fn song_places(ui: &mut Ui, t: &Track, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+    let hidden = song_hidden(ui.ctx(), &t.id);
+    if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
+        acts.push(Action::Hide(t.id.clone(), !hidden));
+    }
+    remove_from_playlist(ui, remove, acts);
+    keep_or_pin(ui, t, acts);
+}
+
+fn remove_from_playlist(ui: &mut Ui, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+    if let Some(remove) = remove
+        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
+    {
+        acts.push(match remove {
+            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
+            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
+        });
+    }
+}
+
+fn keep_or_pin(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
+    // an upload's, an episode's and a signed-out one's don't.
+    if let Some(saved) = super::saved::song(&t.id)
+        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+    {
+        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
+    }
+    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
+    // entry follows the item wherever it is listed, as Save to library does.
+    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
+        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
+    {
+        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
+    }
+}
+
+fn delete_download(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+    // A music video's row finds its song version's file, which is kept under the song's id.
+    if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
+        acts.push(Action::DeleteDownload(t.clone()));
+    }
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
@@ -1795,29 +1921,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
         acts.push(Action::AddToPlaylist(vec![t.clone()]));
     }
-    if let Some(remove) = remove
-        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
-    {
-        acts.push(match remove {
-            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
-        });
-    }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
-    if let Some(saved) = super::saved::song(&t.id)
-        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
-    {
-        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
-    }
-    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
-    // entry follows the item wherever it is listed, as Save to library does.
-    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
-        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
-    {
-        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
-    }
-    if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+    remove_from_playlist(ui, remove, acts);
+    keep_or_pin(ui, t, acts);
+    if copy_link(ui) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
     match crate::downloads::file_for(t) {
@@ -1825,10 +1931,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
                 crate::downloads::show_file(&path);
             }
-            // A music video's row finds its song version's file, which is kept under the song's id.
-            if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
-                acts.push(Action::DeleteDownload(t.clone()));
-            }
+            delete_download(ui, t, acts);
         }
         None => {
             if menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
@@ -1844,11 +1947,21 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
 /// has to stay short: like (held to unlike, as the row is), dislike, add to playlist,
 /// copy link, and download or show it in its folder.
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
-    let gap = 2.0;
-    let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
+    // On a phone's sheet they're round buttons, with their names under them.
+    let sheet = phone::menu::on(ui);
+    let gap = if sheet { 0.0 } else { 2.0 };
+    let size = if sheet { 21.0 } else { 16.0 };
+    let edge = if sheet { 8.0 } else { 0.0 };
+    let w = ((ui.available_width() - 2.0 * edge - 4.0 * gap) / 5.0).floor();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
+        ui.add_space(edge);
         let cell = |ui: &mut Ui, label: &str| {
+            if sheet {
+                let (r, _) = ui.allocate_exact_size(vec2(w, 88.0), Sense::hover());
+                let (resp, c) = phone::menu::action(ui, r, label);
+                return (Rect::from_center_size(c, Vec2::splat(46.0)), resp, theme::text());
+            }
             let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
             let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let m = crate::preset::active().app.menu_look;
@@ -1862,13 +1975,13 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         let (r, resp, color) = cell(ui, label);
         let like = if liked {
             let gesture = super::ratings::like_gesture(ui, &resp, super::ratings::rating_id(t), true, None);
-            super::ratings::unlike_heart(ui, r.center(), 16.0, 1.0, color, color, gesture.progress);
+            super::ratings::unlike_heart(ui, r.center(), size, 1.0, color, color, gesture.progress);
             if gesture.hint {
                 super::ratings::unlike_hint(ui, &resp);
             }
             gesture.activate
         } else {
-            icon_at(ui, r.center(), icon::HEART, 16.0, color);
+            icon_at(ui, r.center(), icon::HEART, size, color);
             resp.clicked()
         };
         if like {
@@ -1878,7 +1991,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         // Each closes the menu, as its row does.
         let icon = |ui: &mut Ui, glyph: char, label: &str| {
             let (r, resp, color) = cell(ui, label);
-            icon_at(ui, r.center(), glyph, 16.0, color);
+            icon_at(ui, r.center(), glyph, size, color);
             if resp.clicked() {
                 ui.close();
             }
@@ -2186,7 +2299,17 @@ fn plays_galley(ui: &Ui, plays: &str, px: f32, text_right: f32, color: Color32) 
 
 /// A song row's height with the space to the next.
 pub fn row_height(ui: &Ui) -> f32 {
-    crate::preset::active().app.row_look.height + ui.spacing().item_spacing.y
+    row_tall(ui) + ui.spacing().item_spacing.y
+}
+
+/// A song row's own height.
+fn row_tall(ui: &Ui) -> f32 {
+    if phone_rows(ui) { super::phone::tile::SONG } else { crate::preset::active().app.row_look.height }
+}
+
+/// Song rows look as a phone's own do: not those of now playing's queue.
+fn phone_rows(ui: &Ui) -> bool {
+    super::phone::upright(ui.ctx()) && !ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).unwrap_or(false)
 }
 
 /// A long list of song rows: only the ones on screen are built; the rest is empty space
@@ -2380,7 +2503,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if !super::phone::here() || o.pick || o.selected.is_some() {
         return song_row(ui, t, o, video_id, acts);
     }
-    let (resp, added) = super::swipe::adding(ui, &t.id, crate::preset::active().app.row_look.height, |ui| song_row(ui, t, o, video_id, acts));
+    let (resp, added) = super::swipe::adding(ui, &t.id, row_tall(ui), |ui| song_row(ui, t, o, video_id, acts));
     if added {
         acts.push(Action::Enqueue(t.clone()));
     }
@@ -2388,6 +2511,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
 }
 
 fn song_row(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
+    if phone_rows(ui) {
+        return super::phone::tile::song(ui, t, o, acts);
+    }
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -2732,7 +2858,7 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
 
 /// The round 20 px tick box centered on `c`: the accent with a tick when on, an outline when
 /// off. `id` keys its animation; `hover` and `press` are its row's or label's.
-fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) {
+pub fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) {
     let ctx = ui.ctx();
     let t = theme::anim_bool_linear(ctx, id.with("on"), on, 0.3);
     let h = theme::anim_bool(ctx, id.with("h"), hover, 0.12);
@@ -3286,6 +3412,36 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
 }
 
 fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
+    remote_painted(ui, url, rect, radius, |ui, texture, a| paint_texture(ui, texture, rect, radius, uv_for(texture.size), tint.gamma_multiply(a)))
+}
+
+/// [`paint_remote`], a line at a time: `shade` says how bright and how solid it is so far down
+/// it (0 to 1). What's behind it shows where it isn't solid.
+pub fn paint_remote_shaded(ui: &Ui, url: &str, rect: Rect, uv: Rect, shade: impl Fn(f32) -> [f32; 2]) {
+    const LINES: u32 = 40;
+    remote_painted(ui, url, rect, 0.0, |ui, texture, a| {
+        let mut mesh = egui::Mesh::with_texture(texture.id);
+        for i in 0..=LINES {
+            let t = i as f32 / LINES as f32;
+            let [bright, solid] = shade(t);
+            let (solid, c) = (solid * a, (bright * solid * a * 255.0).round() as u8);
+            let color = Color32::from_rgba_premultiplied(c, c, c, (solid * 255.0).round() as u8);
+            for (x, u) in [(rect.left(), uv.left()), (rect.right(), uv.right())] {
+                mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, egui::lerp(rect.y_range(), t)), uv: pos2(u, egui::lerp(uv.y_range(), t)), color });
+            }
+            if i > 0 {
+                let n = 2 * i;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n, n + 1);
+            }
+        }
+        ui.painter().add(mesh);
+    });
+}
+
+/// Draws the picture at `url` with `paint` once it's there, given how much of it has faded in;
+/// until then a shimmer. False when it couldn't be had.
+fn remote_painted(ui: &Ui, url: &str, rect: Rect, radius: f32, paint: impl FnOnce(&Ui, egui::load::SizedTexture, f32)) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -3304,8 +3460,7 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
             if a < 1.0 {
                 ctx.request_repaint();
             }
-            let uv = uv_for(texture.size);
-            paint_texture(ui, texture, rect, radius, uv, tint.gamma_multiply(theme::ease_out(a)));
+            paint(ui, texture, theme::ease_out(a));
         }
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
@@ -3358,15 +3513,17 @@ pub fn paint_squircle_image(painter: &egui::Painter, tex: egui::TextureId, rect:
 /// Song rows still on their way, at the end of a list that's coming in.
 pub fn skeleton_rows(ui: &mut Ui, time: f64, rows: usize) {
     for _ in 0..rows {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::preset::active().app.row_look.height), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_tall(ui)), Sense::hover());
         if !ui.is_rect_visible(r) {
             continue;
         }
         let cy = r.center().y;
+        let (pad, cover) = if phone_rows(ui) { (0.0, 48.0) } else { (10.0, 40.0) };
+        let text = r.left() + pad + cover + 14.0;
         for (b, radius) in [
-            (Rect::from_min_size(pos2(r.left() + 10.0, cy - 20.0), Vec2::splat(40.0)), theme::thumb_radius()),
-            (Rect::from_min_size(pos2(r.left() + 64.0, cy - 13.0), vec2((r.width() * 0.3).min(260.0), 11.0)), 4.0),
-            (Rect::from_min_size(pos2(r.left() + 64.0, cy + 4.0), vec2((r.width() * 0.18).min(160.0), 9.0)), 4.0),
+            (Rect::from_min_size(pos2(r.left() + pad, cy - cover / 2.0), Vec2::splat(cover)), theme::thumb_radius()),
+            (Rect::from_min_size(pos2(text, cy - 13.0), vec2((r.width() * 0.3).min(260.0), 11.0)), 4.0),
+            (Rect::from_min_size(pos2(text, cy + 4.0), vec2((r.width() * 0.18).min(160.0), 9.0)), 4.0),
         ] {
             ui.painter().rect_filled(b, radius, theme::glass_panel(0.06));
             shimmer_band(ui, b, radius, time);

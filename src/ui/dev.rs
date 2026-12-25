@@ -7,6 +7,39 @@ use std::time::Duration;
 use super::App;
 
 impl App {
+    /// Dev hook: `YTM_LIBRARY=1` shows a library made of what Home and Explore have, as if
+    /// somebody were signed in: to look at the pages that have one, without an account.
+    pub(super) fn dev_library(&mut self) {
+        use crate::model::{ShelfKind, Target};
+        if dev_var("YTM_LIBRARY").is_none() || self.library.is_some() {
+            return;
+        }
+        let Some(home) = &self.home else { return };
+        let cards = |want: fn(&Target) -> bool| -> Vec<_> {
+            let mut some: Vec<crate::model::Card> = Vec::new();
+            for shelf in &home.shelves {
+                let ShelfKind::Cards(all) = &shelf.kind else { continue };
+                some.extend(all.iter().filter(|c| want(&c.target)).cloned());
+            }
+            some
+        };
+        let (playlists, albums) = (cards(|t| matches!(t, Target::Playlist(_))), cards(|t| matches!(t, Target::Album(_))));
+        let artists = [("Daft Punk", "UCRr1xG_2WIDs18a6cIiCxeA"), ("Coldplay", "UCIaFw5VBEK8qaW6nRpx_qnw")];
+        let artists = artists.map(|(name, id)| crate::model::Card {
+            title: name.into(),
+            subtitle: String::new(),
+            thumbs: playlists.first().map(|p| p.thumbs.clone()).unwrap_or_default(),
+            target: Target::Artist(id.into()),
+            round: true,
+            links: Vec::new(),
+            album: None,
+        });
+        self.pinned = playlists.iter().skip(4).take(2).filter_map(|c| if let Target::Playlist(id) = &c.target { Some(id.clone()) } else { None }).collect();
+        self.library = Some(crate::backend::Library { playlists, albums, podcasts: Vec::new(), artists: artists.to_vec(), playlists_failed: false, albums_failed: false, artists_failed: false });
+        self.logged_in = true;
+        self.account_name = Some("Aeri".to_owned());
+    }
+
     /// Dev hook: `YTM_SKIP=<secs>` skips to the next song once a song has played that
     /// long, and logs how many it has skipped: memory over many song changes (#107).
     pub(super) fn dev_skip(&mut self, ctx: &egui::Context, now: f64) {
