@@ -1,0 +1,22 @@
+# Is there a Mac to use, and what is on it. Nothing is built.
+name: Mac check
+on:
+  push:
+    branches: [mac-check]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; df -h / | tail -1
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | head -60
